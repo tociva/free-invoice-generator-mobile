@@ -2,6 +2,8 @@ package com.example.freeinvoicegeneratorbydaybookcloud.platform
 
 import android.Manifest
 import android.content.Intent
+import android.app.Activity
+import android.content.ContextWrapper
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
@@ -13,11 +15,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalView
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import com.example.freeinvoicegeneratorbydaybookcloud.util.InvoiceDownloadNotifier
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -26,6 +31,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 actual fun configurePlatformActions(): PlatformActions = AndroidPlatformActions()
+
+@Composable
+actual fun ApplyPlatformAppearance(dark: Boolean, followSystem: Boolean) {
+    val view = LocalView.current
+    SideEffect {
+        var context = view.context
+        while (context is ContextWrapper && context !is Activity) context = context.baseContext
+        val activity = context as? Activity ?: return@SideEffect
+        WindowCompat.getInsetsController(activity.window, view).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
+}
 
 private class AndroidPlatformActions : PlatformActions {
     private val context get() = requireAppContext()
@@ -176,12 +195,20 @@ actual fun HtmlWebView(html: String, baseUrl: String, modifier: Modifier) {
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
                 settings.javaScriptEnabled = false
+                settings.useWideViewPort = true
+                settings.loadWithOverviewMode = true
+                setInitialScale(0)
                 webViewClient = WebViewClient()
                 loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)
+                tag = html to baseUrl
             }
         },
         update = { webView ->
-            webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)
+            val document = html to baseUrl
+            if (webView.tag != document) {
+                webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)
+                webView.tag = document
+            }
         }
     )
 }

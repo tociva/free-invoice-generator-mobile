@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.FreeInvoiceGeneratorByDaybookCloud" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.FreeInvoiceGeneratorByDaybookCloud" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F4F6FA</item>
+    </style>
+    <style name="Theme.FreeInvoiceGeneratorLight" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F4F6FA</item>
+    </style>
+    <style name="Theme.FreeInvoiceGeneratorDark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0D1117</item>
+    </style>
 </resources>

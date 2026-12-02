@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -39,8 +40,33 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.freeinvoicegeneratorbydaybookcloud.ui.theme.BackgroundDark
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.theme.TemplateCardDescription
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.theme.TemplateCardTitle
+
+internal data class TemplateCardPalette(
+    val background: Color,
+    val title: Color,
+    val description: Color
+)
+
+@Composable
+internal fun templateCardPalette(template: InvoiceTemplateCatalogItem): TemplateCardPalette {
+    val scheme = MaterialTheme.colorScheme
+    return if (scheme.background == BackgroundDark) {
+        TemplateCardPalette(
+            background = lerp(scheme.surface, template.accentColor, 0.10f),
+            title = scheme.onSurface,
+            description = scheme.onSurfaceVariant
+        )
+    } else {
+        TemplateCardPalette(
+            background = template.settingsContainerColor,
+            title = TemplateCardTitle,
+            description = TemplateCardDescription
+        )
+    }
+}
 
 internal enum class TemplateDisplayMode {
     LIST,
@@ -131,13 +157,17 @@ internal fun TemplateGridCard(
     enabled: Boolean,
     onClick: () -> Unit
 ) {
+    val palette = templateCardPalette(template)
     Box {
         Card(
             modifier = Modifier.fillMaxWidth().height(188.dp),
             onClick = onClick,
             enabled = enabled,
             shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = template.settingsContainerColor),
+            colors = CardDefaults.cardColors(
+                containerColor = palette.background,
+                disabledContainerColor = palette.background
+            ),
             border = androidx.compose.foundation.BorderStroke(
                 width = if (selected) 2.dp else 1.dp,
                 color = if (selected) template.accentColor else template.accentColor.copy(alpha = 0.28f)
@@ -157,7 +187,7 @@ internal fun TemplateGridCard(
                     textAlign = TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    color = TemplateCardTitle
+                    color = palette.title
                 )
                 Text(
                     text = template.description,
@@ -167,7 +197,7 @@ internal fun TemplateGridCard(
                     textAlign = TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    color = TemplateCardDescription
+                    color = palette.description
                 )
             }
         }
@@ -189,8 +219,8 @@ internal fun TemplatePreview(accent: Color, large: Boolean = false) {
             .width(if (large) 80.dp else 58.dp)
             .height(if (large) 104.dp else 62.dp)
             .clip(RoundedCornerShape(if (large) 10.dp else 6.dp))
-            .background(if (large) Color.White else Color.Transparent)
-            .padding(if (large) 8.dp else 0.dp),
+            .background(Color.White)
+            .padding(if (large) 8.dp else 4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Box(

@@ -29,3 +29,6 @@ expect fun HtmlWebView(html: String, baseUrl: String, modifier: androidx.compose
 expect fun rememberImagePicker(onPicked: (String?) -> Unit): () -> Unit
 
 expect fun configurePlatformActions(): PlatformActions
+
+@Composable
+expect fun ApplyPlatformAppearance(dark: Boolean, followSystem: Boolean)

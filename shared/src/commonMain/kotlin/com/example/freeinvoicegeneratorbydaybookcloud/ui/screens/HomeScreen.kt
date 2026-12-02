@@ -55,7 +55,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.components.DaybookBottomNavigation
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.components.EmptyState
-import com.example.freeinvoicegeneratorbydaybookcloud.ui.theme.DarkNavy
+import com.example.freeinvoicegeneratorbydaybookcloud.ui.theme.BackgroundDark
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.HomeViewModel
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.InvoiceUiModel
 import com.example.freeinvoicegeneratorbydaybookcloud.platform.LocalPlatformActions
@@ -207,6 +207,10 @@ private fun WelcomeCard(
     greeting: String,
     organizationName: String
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val dark = scheme.background == BackgroundDark
+    val cardColors = if (dark) listOf(scheme.primaryContainer, scheme.surfaceContainerHigh, scheme.surface)
+        else listOf(Color(0xFFE8F9F8), Color(0xFFF4FCFF), Color.White)
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -220,11 +224,7 @@ private fun WelcomeCard(
                 .fillMaxSize()
                 .background(
                     Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFFE8F9F8),
-                            Color(0xFFF4FCFF),
-                            Color(0xFFFFFFFF)
-                        )
+                        colors = cardColors
                     )
                 )
                 .padding(22.dp)
@@ -246,7 +246,7 @@ private fun WelcomeCard(
                     text = "Hello, $organizationName",
                     fontSize = 24.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = DarkNavy,
+                    color = scheme.onSurface,
                     lineHeight = 29.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -467,13 +467,15 @@ private fun RecentInvoiceRow(
 
 @Composable
 private fun TemplatesCard(onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val dark = scheme.background == BackgroundDark
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .height(160.dp)
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(30.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF7FF)),
+        colors = CardDefaults.cardColors(containerColor = if (dark) scheme.surfaceContainerHigh else Color(0xFFEFF7FF)),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
@@ -501,7 +503,7 @@ private fun TemplatesCard(onClick: () -> Unit) {
                     text = "Professional Templates",
                     fontSize = 21.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = DarkNavy,
+                    color = scheme.onSurface,
                     lineHeight = 25.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis

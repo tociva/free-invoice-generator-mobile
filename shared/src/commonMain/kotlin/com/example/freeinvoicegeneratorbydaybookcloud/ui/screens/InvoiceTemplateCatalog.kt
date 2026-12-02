@@ -1,6 +1,7 @@
 package com.example.freeinvoicegeneratorbydaybookcloud.ui.screens
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.freeinvoicegeneratorbydaybookcloud.data.template.RemoteInvoiceTemplate
@@ -48,7 +49,9 @@ internal fun invoiceTemplateCatalog(remoteTemplates: List<RemoteInvoiceTemplate>
                     "${template.tags.joinToString(", ")} HTML template from Daybook.Cloud."
                 },
                 accentColor = accent,
-                settingsContainerColor = accent.copy(alpha = 0.10f),
+                // Template cards use dark ink in both display modes. Keep remote
+                // cards opaque and pale so they remain readable in dark mode.
+                settingsContainerColor = lerp(Color.White, accent, 0.10f),
                 headerColor = accent,
                 onHeaderColor = Color.White,
                 tableHeaderColor = accent.copy(alpha = 0.18f),
