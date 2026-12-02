@@ -12,6 +12,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.freeinvoicegeneratorbydaybookcloud.di.AppContainer
 import com.example.freeinvoicegeneratorbydaybookcloud.di.LocalAppContainer
 import com.example.freeinvoicegeneratorbydaybookcloud.platform.LocalPlatformActions
+import com.example.freeinvoicegeneratorbydaybookcloud.platform.ApplyPlatformAppearance
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.navigation.DaybookNavGraph
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.theme.FreeInvoiceGeneratorByDaybookCloudTheme
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.ThemeMode
@@ -32,6 +33,7 @@ fun SharedApp(container: AppContainer) {
         }
 
         FreeInvoiceGeneratorByDaybookCloudTheme(darkTheme = isDark) {
+            ApplyPlatformAppearance(isDark, themeMode == ThemeMode.SYSTEM)
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background

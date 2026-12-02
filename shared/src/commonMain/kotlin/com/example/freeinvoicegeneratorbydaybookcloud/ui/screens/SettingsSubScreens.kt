@@ -38,8 +38,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.components.DaybookBottomNavigation
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.components.DaybookTopBar
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.components.PrimaryButton
-import com.example.freeinvoicegeneratorbydaybookcloud.ui.theme.TemplateCardDescription
-import com.example.freeinvoicegeneratorbydaybookcloud.ui.theme.TemplateCardTitle
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.SettingsViewModel
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.ThemeMode
 import com.example.freeinvoicegeneratorbydaybookcloud.data.preferences.majorCurrencies
@@ -439,12 +437,13 @@ private fun TemplateOptionCard(
     onClick: () -> Unit,
     enabled: Boolean = true
 ) {
+    val palette = templateCardPalette(template)
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = template.settingsContainerColor),
+        colors = CardDefaults.cardColors(containerColor = palette.background),
         border = androidx.compose.foundation.BorderStroke(
             width = if (selected) 2.dp else 1.dp,
             color = if (selected) template.accentColor else template.accentColor.copy(alpha = 0.28f)
@@ -465,7 +464,7 @@ private fun TemplateOptionCard(
                     fontSize = 15.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = TemplateCardTitle
+                    color = palette.title
                 )
                 Text(
                     text = template.description,
@@ -473,7 +472,7 @@ private fun TemplateOptionCard(
                     lineHeight = 18.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    color = TemplateCardDescription
+                    color = palette.description
                 )
                 if (template.id == "modern_teal") {
                     Surface(
@@ -483,7 +482,7 @@ private fun TemplateOptionCard(
                         Text(
                             text = "Default",
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            color = TemplateCardTitle,
+                            color = palette.title,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
                         )

@@ -5,6 +5,7 @@ package com.example.freeinvoicegeneratorbydaybookcloud.platform
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
@@ -20,6 +21,9 @@ import platform.Foundation.NSURL
 import platform.Foundation.dataWithContentsOfFile
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
+import platform.UIKit.UIUserInterfaceStyleDark
+import platform.UIKit.UIUserInterfaceStyleLight
+import platform.UIKit.UIUserInterfaceStyleUnspecified
 import platform.UIKit.UIImage
 import platform.UIKit.UIImagePNGRepresentation
 import platform.UIKit.UIImagePickerController
@@ -34,6 +38,21 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 actual fun configurePlatformActions(): PlatformActions = IosPlatformActions()
+
+@Composable
+actual fun ApplyPlatformAppearance(dark: Boolean, followSystem: Boolean) {
+    SideEffect {
+        // The window trait also controls native pickers and the host status bar.
+        UIApplication.sharedApplication.windows.forEach { window ->
+            window.overrideUserInterfaceStyle = when {
+                followSystem -> UIUserInterfaceStyleUnspecified
+                dark -> UIUserInterfaceStyleDark
+                else -> UIUserInterfaceStyleLight
+            }
+            window.rootViewController?.setNeedsStatusBarAppearanceUpdate()
+        }
+    }
+}
 
 private class IosPlatformActions : PlatformActions {
     override fun showToast(message: String) {

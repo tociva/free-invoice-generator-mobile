@@ -1,6 +1,7 @@
 package com.example.freeinvoicegeneratorbydaybookcloud
 
 import android.os.Bundle
+import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,6 +17,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val preference = getSharedPreferences("daybook_settings", Context.MODE_PRIVATE)
+            .getString("theme_mode", "SYSTEM")
+        when (preference) {
+            "DARK" -> setTheme(R.style.Theme_FreeInvoiceGeneratorDark)
+            "LIGHT" -> setTheme(R.style.Theme_FreeInvoiceGeneratorLight)
+        }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
