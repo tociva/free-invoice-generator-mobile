@@ -2,6 +2,7 @@ package com.example.freeinvoicegeneratorbydaybookcloud.platform
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 
 interface PlatformActions {
@@ -10,7 +11,7 @@ interface PlatformActions {
     fun decodeLogo(path: String?): ImageBitmap?
     fun logoToBase64DataUri(path: String?): String
     suspend fun createSharePdf(html: String, baseUrl: String, fileName: String): Result<String>
-    suspend fun savePdfToDownloads(html: String, baseUrl: String, fileName: String): Result<String>
+    suspend fun savePreviewedPdf(filePath: String): String?
     fun sharePdfFile(filePath: String)
     fun onDownloadSuccess(filePathOrUri: String)
     fun onDownloadError()
@@ -23,7 +24,12 @@ val LocalPlatformActions = staticCompositionLocalOf<PlatformActions> {
 }
 
 @Composable
-expect fun HtmlWebView(html: String, baseUrl: String, modifier: androidx.compose.ui.Modifier)
+expect fun PdfDocumentView(
+    filePath: String,
+    modifier: Modifier,
+    onReady: () -> Unit,
+    onError: () -> Unit
+)
 
 @Composable
 expect fun rememberImagePicker(onPicked: (String?) -> Unit): () -> Unit

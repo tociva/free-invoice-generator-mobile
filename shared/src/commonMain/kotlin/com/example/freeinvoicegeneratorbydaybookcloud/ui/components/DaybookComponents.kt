@@ -311,7 +311,7 @@ fun PrimaryButton(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .height(52.dp),
+            .heightIn(min = 52.dp),
         shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
@@ -322,7 +322,13 @@ fun PrimaryButton(
         enabled = enabled,
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
     ) {
-        Text(text = text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.3.sp)
+        Text(
+            text = text,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.3.sp,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
     }
 }
 
@@ -774,9 +780,8 @@ fun EmptyState(
 fun InvoiceItemCard(
     name: String,
     quantity: Int,
-    unitPriceCents: Long,
-    totalCents: Long,
-    currencySymbol: String = "$",
+    unitPrice: String,
+    total: String,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -818,13 +823,13 @@ fun InvoiceItemCard(
                     )
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        text = "$quantity × ${formatMoney(unitPriceCents, currencySymbol)}",
+                        text = "$quantity × $unitPrice",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = formatMoney(totalCents, currencySymbol),
+                        text = total,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.primary

@@ -41,6 +41,7 @@ class SettingsViewModel(
     val invoiceSettings: StateFlow<InvoiceSettings> = invoiceSettingsRepository.settings
     internal val remoteTemplates = RemoteInvoiceTemplateStore.templates
     internal val templateCatalogLoaded = RemoteInvoiceTemplateStore.catalogLoaded
+    internal val templateCatalogUnavailable = RemoteInvoiceTemplateStore.catalogUnavailable
     private val _templatePageLoading = MutableStateFlow(false)
     internal val templatePageLoading = _templatePageLoading.asStateFlow()
     private val _templatePageError = MutableStateFlow<String?>(null)
@@ -49,6 +50,10 @@ class SettingsViewModel(
     private var failedTemplatePageKey: String? = null
 
     init {
+        retryTemplateCatalog()
+    }
+
+    internal fun retryTemplateCatalog() {
         viewModelScope.launch { runCatching { RemoteInvoiceTemplateStore.load() } }
     }
 

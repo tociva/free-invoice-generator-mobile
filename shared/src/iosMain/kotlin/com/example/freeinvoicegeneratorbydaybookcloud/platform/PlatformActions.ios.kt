@@ -2,8 +2,8 @@
 
 package com.example.freeinvoicegeneratorbydaybookcloud.platform
 
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
@@ -18,9 +18,11 @@ import platform.Foundation.NSData
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSURL
+import platform.Foundation.NSUUID
 import platform.Foundation.dataWithContentsOfFile
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
+import platform.UIKit.UIDocumentPickerViewController
 import platform.UIKit.UIUserInterfaceStyleDark
 import platform.UIKit.UIUserInterfaceStyleLight
 import platform.UIKit.UIUserInterfaceStyleUnspecified
@@ -32,7 +34,8 @@ import platform.UIKit.UIImagePickerControllerOriginalImage
 import platform.UIKit.UIImagePickerControllerSourceType
 import platform.UIKit.UINavigationControllerDelegateProtocol
 import platform.UIKit.UIViewController
-import platform.WebKit.WKWebView
+import platform.PDFKit.PDFDocument
+import platform.PDFKit.PDFView
 import platform.darwin.NSObject
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -84,13 +87,26 @@ private class IosPlatformActions : PlatformActions {
     override suspend fun createSharePdf(html: String, baseUrl: String, fileName: String): Result<String> =
         writePdfFile(html, baseUrl, fileName)
 
-    override suspend fun savePdfToDownloads(html: String, baseUrl: String, fileName: String): Result<String> =
-        writePdfFile(html, baseUrl, fileName)
+    override suspend fun savePreviewedPdf(filePath: String): String? =
+        withContext(Dispatchers.Main) {
+            val presenter = checkNotNull(topViewController()) { "Save to Files is unavailable" }
+            val picker = UIDocumentPickerViewController(
+                forExportingURLs = listOf(NSURL.fileURLWithPath(filePath)),
+                asCopy = true
+            )
+            presenter.presentViewController(picker, true, null)
+            null
+        }
 
     override fun sharePdfFile(filePath: String) {
         val url = NSURL.fileURLWithPath(filePath)
         val controller = UIActivityViewController(listOf(url), null)
-        topViewController()?.presentViewController(controller, true, null)
+        val presenter = checkNotNull(topViewController()) { "Share sheet is unavailable" }
+        controller.popoverPresentationController?.apply {
+            sourceView = presenter.view
+            sourceRect = presenter.view.bounds
+        }
+        presenter.presentViewController(controller, true, null)
     }
 
     override fun onDownloadSuccess(filePathOrUri: String) {
@@ -110,10 +126,15 @@ private class IosPlatformActions : PlatformActions {
     private suspend fun writePdfFile(html: String, baseUrl: String, fileName: String): Result<String> =
         withContext(Dispatchers.Default) {
             runCatching {
-                val directory = NSTemporaryDirectory() + "invoices/"
-                NSFileManager.defaultManager.createDirectoryAtPath(directory, true, null, null)
+                val directory = NSTemporaryDirectory() + "invoices/" + NSUUID().UUIDString + "/"
+                check(NSFileManager.defaultManager.createDirectoryAtPath(directory, true, null, null))
                 val filePath = directory + fileName
-                renderHtmlToPdfFile(html, baseUrl, filePath)
+                try {
+                    renderHtmlToPdfFile(html, baseUrl, filePath)
+                } catch (error: Exception) {
+                    NSFileManager.defaultManager.removeItemAtPath(directory, null)
+                    throw error
+                }
                 filePath
             }
         }
@@ -128,16 +149,23 @@ private fun topViewController(): UIViewController? {
 }
 
 @Composable
-actual fun HtmlWebView(html: String, baseUrl: String, modifier: Modifier) {
+actual fun PdfDocumentView(
+    filePath: String,
+    modifier: Modifier,
+    onReady: () -> Unit,
+    onError: () -> Unit
+) {
+    val document = remember(filePath) { PDFDocument(NSURL.fileURLWithPath(filePath)) }
+    LaunchedEffect(document) {
+        if (document != null && document.pageCount > 0uL) onReady() else onError()
+    }
     UIKitView(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier,
         factory = {
-            WKWebView().apply {
-                loadHTMLString(html, baseURL = NSURL.URLWithString(baseUrl))
+            PDFView().apply {
+                this.document = document
+                autoScales = true
             }
-        },
-        update = { webView ->
-            webView.loadHTMLString(html, baseURL = NSURL.URLWithString(baseUrl))
         }
     )
 }

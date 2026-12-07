@@ -1,5 +1,7 @@
 package com.example.freeinvoicegeneratorbydaybookcloud.ui.screens
 
+import com.example.freeinvoicegeneratorbydaybookcloud.data.template.BundledInvoiceTemplate
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -257,6 +259,7 @@ fun TemplatesScreen(
     val pageLoading by viewModel.templatePageLoading.collectAsStateWithLifecycle()
     val pageError by viewModel.templatePageError.collectAsStateWithLifecycle()
     val catalogLoaded by viewModel.templateCatalogLoaded.collectAsStateWithLifecycle()
+    val catalogUnavailable by viewModel.templateCatalogUnavailable.collectAsStateWithLifecycle()
     var displayMode by rememberSaveable { mutableStateOf(TemplateDisplayMode.LIST) }
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
@@ -352,9 +355,9 @@ fun TemplatesScreen(
             TemplateDisplayToggle(displayMode) { displayMode = it }
         }
         if (!catalogLoaded) {
-            CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
-            Text("Loading template catalog…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else if (filteredTemplates.isEmpty()) {
+            TemplateCatalogStatus(catalogUnavailable, viewModel::retryTemplateCatalog)
+        }
+        if (filteredTemplates.isEmpty()) {
             Text(
                 text = "No templates found.",
                 fontSize = 14.sp,
@@ -380,7 +383,7 @@ fun TemplatesScreen(
                                 template = template,
                                 selected = invoiceSettings.templateId == template.id,
                                 onClick = { viewModel.selectInvoiceTemplate(template.id) },
-                                enabled = !pageLoading
+                                enabled = !pageLoading || template.id == BundledInvoiceTemplate.ID
                             )
                         }
                         if (pageLoading && visibleTemplates.size < filteredTemplates.size) {
@@ -403,7 +406,7 @@ fun TemplatesScreen(
                                 template = template,
                                 selected = invoiceSettings.templateId == template.id,
                                 onClick = { viewModel.selectInvoiceTemplate(template.id) },
-                                enabled = !pageLoading
+                                enabled = !pageLoading || template.id == BundledInvoiceTemplate.ID
                             )
                         }
                         if (pageLoading && visibleTemplates.size < filteredTemplates.size) {
@@ -459,7 +462,7 @@ private fun TemplateOptionCard(
             TemplatePreview(accent = template.accentColor, large = true)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (template.id == "modern_teal") "${template.title} (Default)" else template.title,
+                    text = if (template.id == BundledInvoiceTemplate.ID) "${template.title} (Default)" else template.title,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
                     maxLines = 1,
@@ -474,7 +477,7 @@ private fun TemplateOptionCard(
                     overflow = TextOverflow.Ellipsis,
                     color = palette.description
                 )
-                if (template.id == "modern_teal") {
+                if (template.id == BundledInvoiceTemplate.ID) {
                     Surface(
                         color = template.accentColor.copy(alpha = 0.14f),
                         shape = RoundedCornerShape(50)

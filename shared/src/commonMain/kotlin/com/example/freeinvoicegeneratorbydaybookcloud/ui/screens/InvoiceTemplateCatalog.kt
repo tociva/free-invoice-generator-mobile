@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.freeinvoicegeneratorbydaybookcloud.data.template.BundledInvoiceTemplate
 import com.example.freeinvoicegeneratorbydaybookcloud.data.template.RemoteInvoiceTemplate
 
 internal data class InvoiceTemplateCatalogItem(
@@ -34,7 +35,10 @@ internal enum class InvoiceTemplateLayout {
 }
 
 internal fun invoiceTemplateCatalog(remoteTemplates: List<RemoteInvoiceTemplate> = emptyList()): List<InvoiceTemplateCatalogItem> {
-    val curated = curatedInvoiceTemplateCatalog()
+    val availableIds = remoteTemplates.mapTo(mutableSetOf()) { it.id }
+    val curated = curatedInvoiceTemplateCatalog().filter {
+        it.id == BundledInvoiceTemplate.ID || it.id in availableIds
+    }
     val curatedIds = curated.map { it.id }.toSet()
     val remote = remoteTemplates
         .filterNot { template ->
@@ -63,9 +67,9 @@ internal fun invoiceTemplateCatalog(remoteTemplates: List<RemoteInvoiceTemplate>
 
 private fun curatedInvoiceTemplateCatalog() = listOf(
     InvoiceTemplateCatalogItem(
-        id = "modern_teal",
+        id = BundledInvoiceTemplate.ID,
         title = "Modern Teal",
-        description = "Clean minimal layout matching Daybook.Cloud brand identity.",
+        description = "Clean teal layout. Available offline.",
         accentColor = Color(0xFF0F8F83),
         settingsContainerColor = Color(0xFFE6FFFB),
         headerColor = Color(0xFF0F8F83),

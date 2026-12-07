@@ -74,11 +74,10 @@ fun HomeScreen(
     onNavigateToPreview: (Long) -> Unit,
     onTabSelected: (String) -> Unit
 ) {
-    val organizationName by viewModel.organizationName.collectAsStateWithLifecycle()
-    val organizationLogoPath by viewModel.organizationLogoPath.collectAsStateWithLifecycle()
+    val businessSettings by viewModel.businessSettings.collectAsStateWithLifecycle()
     val recentInvoices by viewModel.recentInvoices.collectAsStateWithLifecycle()
     val greeting = rememberTimeBasedGreeting()
-    val displayName = organizationName?.takeIf { it.isNotBlank() } ?: "there"
+    val companyName = businessSettings.name.trim().takeIf { it.isNotEmpty() }
 
     Scaffold(
         bottomBar = {
@@ -98,8 +97,8 @@ fun HomeScreen(
         ) {
             item {
                 HomeHeader(
-                    avatarText = displayName.firstOrNull()?.uppercase().orEmpty().ifBlank { "D" },
-                    logoPath = organizationLogoPath,
+                    avatarText = companyName?.firstOrNull()?.uppercase() ?: "D",
+                    logoPath = businessSettings.logoPath,
                     onAvatarClick = onNavigateToSettings
                 )
             }
@@ -107,7 +106,7 @@ fun HomeScreen(
             item {
                 WelcomeCard(
                     greeting = greeting,
-                    organizationName = displayName
+                    organizationName = companyName ?: "there"
                 )
             }
 

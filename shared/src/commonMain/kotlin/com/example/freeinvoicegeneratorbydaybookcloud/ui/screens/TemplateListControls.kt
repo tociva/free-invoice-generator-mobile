@@ -26,6 +26,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -147,6 +148,23 @@ internal fun TemplateScrollToTopButton(
         ) {
             Icon(Icons.Default.ArrowUpward, contentDescription = null)
         }
+    }
+}
+
+@Composable
+internal fun TemplateCatalogStatus(unavailable: Boolean, onRetry: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            if (unavailable) "Online templates are unavailable." else "Loading online templates…",
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (unavailable) TextButton(onClick = onRetry) { Text("Retry") }
     }
 }
 

@@ -1,5 +1,7 @@
 package com.example.freeinvoicegeneratorbydaybookcloud.data.preferences
 
+import com.example.freeinvoicegeneratorbydaybookcloud.data.template.BundledInvoiceTemplate
+
 import com.example.freeinvoicegeneratorbydaybookcloud.platform.KeyValueStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,7 +40,7 @@ data class InvoiceSettings(
     val prefix: String = "INV-",
     val taxRatePercent: Int = 10,
     val currencyCode: String = "USD",
-    val templateId: String = "modern_teal"
+    val templateId: String = BundledInvoiceTemplate.ID
 ) {
     val currency: CurrencyOption
         get() = majorCurrencies.firstOrNull { it.code == currencyCode } ?: majorCurrencies.first()
@@ -52,7 +54,7 @@ class InvoiceSettingsRepository(
             prefix = store.getString("invoice_prefix", "INV-"),
             taxRatePercent = store.getInt("invoice_tax_rate", 10).coerceIn(0, 100),
             currencyCode = store.getString("invoice_currency", "USD"),
-            templateId = store.getString("invoice_template", "modern_teal")
+            templateId = store.getString("invoice_template", BundledInvoiceTemplate.ID)
         )
     )
     val settings: StateFlow<InvoiceSettings> = _settings.asStateFlow()

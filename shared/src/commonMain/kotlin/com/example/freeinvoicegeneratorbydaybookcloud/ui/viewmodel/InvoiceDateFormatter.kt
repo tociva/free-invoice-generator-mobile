@@ -13,7 +13,7 @@ internal fun formattedInputDate(date: LocalDate): String {
     return "$month ${date.dayOfMonth}, ${date.year}"
 }
 
-internal fun parseDate(value: String): Long = runCatching {
+internal fun parseInputLocalDate(value: String): LocalDate? = runCatching {
     val trimmed = value.trim()
     val monthEnd = trimmed.indexOf(' ')
     val comma = trimmed.indexOf(',')
@@ -21,8 +21,12 @@ internal fun parseDate(value: String): Long = runCatching {
     val month = monthNumber(trimmed.substring(0, monthEnd))
     val day = trimmed.substring(monthEnd + 1, comma).trim().toInt()
     val year = trimmed.substring(comma + 1).trim().toInt()
-    LocalDate(year, month, day).atStartOfDayIn(TimeZone.currentSystemDefault()).toEpochMilliseconds()
-}.getOrDefault(currentTimeMillis())
+    LocalDate(year, month, day)
+}.getOrNull()
+
+internal fun parseDate(value: String): Long =
+    parseInputLocalDate(value)?.atStartOfDayIn(TimeZone.currentSystemDefault())?.toEpochMilliseconds()
+        ?: currentTimeMillis()
 
 internal fun formatInputDate(value: Long): String =
     formattedInputDate(Instant.fromEpochMilliseconds(value).toLocalDateTime(TimeZone.currentSystemDefault()).date)
@@ -50,5 +54,5 @@ private fun monthNumber(name: String): Int = when (name.lowercase().take(3)) {
     "oct" -> 10
     "nov" -> 11
     "dec" -> 12
-    else -> 1
+    else -> error("Invalid month")
 }

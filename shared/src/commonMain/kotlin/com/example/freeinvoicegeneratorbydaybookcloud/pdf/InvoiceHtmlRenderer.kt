@@ -1,13 +1,14 @@
 package com.example.freeinvoicegeneratorbydaybookcloud.pdf
 
+import com.example.freeinvoicegeneratorbydaybookcloud.data.template.BundledInvoiceTemplate
 import com.example.freeinvoicegeneratorbydaybookcloud.data.template.RemoteInvoiceTemplateStore
-import com.example.freeinvoicegeneratorbydaybookcloud.platform.PlatformActions
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.InvoiceUiModel
 import com.example.freeinvoicegeneratorbydaybookcloud.util.amountInWords
 import com.example.freeinvoicegeneratorbydaybookcloud.util.formatMoney
 
 internal object InvoiceHtmlRenderer {
     fun baseUrl(templateId: String): String {
+        if (templateId == BundledInvoiceTemplate.ID) return BundledInvoiceTemplate.BASE_URL
         RemoteInvoiceTemplateStore.pathFor(templateId)?.let { path ->
             return "https://free-invoice-generator-dev.daybook.cloud/${path.substringBeforeLast('/')}/"
         }
@@ -15,13 +16,12 @@ internal object InvoiceHtmlRenderer {
     }
 
     fun render(
-        platformActions: PlatformActions,
         invoice: InvoiceUiModel,
-        templateId: String
+        templateId: String,
+        logoSrc: String
     ): String {
         val template = RemoteInvoiceTemplateStore.htmlFor(templateId)
             ?: error("Invoice template is not available. Connect to the internet and try again.")
-        val logoSrc = platformActions.logoToBase64DataUri(invoice.organizationLogoPath)
         val replacements = mapOf(
             "logo_small_src" to logoSrc,
             "org_name" to invoice.organizationName,
@@ -44,11 +44,15 @@ internal object InvoiceHtmlRenderer {
             "invoice_date" to invoice.date,
             "payment_due_date" to invoice.dueDate,
             "due_date" to invoice.dueDate,
+            "delivery_state" to invoice.deliveryState,
             "itemtotal" to money(invoice, invoice.items.sumOf { it.lineSubtotalMinor }),
             "subtotal" to money(invoice, invoice.subtotalMinor),
             "discount" to money(invoice, invoice.discountMinor),
             "tax_amount" to money(invoice, invoice.taxAmountMinor),
             "roundoff" to money(invoice, invoice.roundOffMinor),
+            "has_discount" to (invoice.discountMinor != 0L).toString(),
+            "has_tax" to (invoice.taxAmountMinor != 0L).toString(),
+            "has_roundoff" to (invoice.roundOffMinor != 0L).toString(),
             "grand_total" to money(invoice, invoice.totalMinor),
             "amount_in_words" to amountInWords(invoice.totalMinor, invoice.currencyCode, invoice.decimalPlaces),
             "notes" to invoice.additionalNotes,

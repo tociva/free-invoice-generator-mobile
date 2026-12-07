@@ -3,6 +3,7 @@ package com.example.freeinvoicegeneratorbydaybookcloud.data.template
 import com.example.freeinvoicegeneratorbydaybookcloud.platform.createHttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -39,32 +41,44 @@ internal object RemoteInvoiceTemplateStore {
     val templates: StateFlow<List<RemoteInvoiceTemplate>> = _templates.asStateFlow()
     private val _catalogLoaded = MutableStateFlow(false)
     val catalogLoaded: StateFlow<Boolean> = _catalogLoaded.asStateFlow()
-    private val htmlById = mutableMapOf<String, String>()
+    private val _catalogUnavailable = MutableStateFlow(false)
+    val catalogUnavailable: StateFlow<Boolean> = _catalogUnavailable.asStateFlow()
+    private val htmlById = MutableStateFlow<Map<String, String>>(emptyMap())
     private val htmlMutex = Mutex()
     private val loadMutex = Mutex()
-    private var loaded = false
 
     suspend fun load() = loadMutex.withLock {
         withContext(Dispatchers.Default) {
-            if (loaded) return@withContext
-            val catalog = httpClient.get(CATALOG_URL).body<String>()
-            _templates.value = parseCatalog(catalog)
-            _catalogLoaded.value = true
-            loaded = true
+            if (_catalogLoaded.value) return@withContext
+            _catalogUnavailable.value = false
+            try {
+                val catalog = withTimeoutOrNull(8_000L) { httpClient.get(CATALOG_URL).body<String>() }
+                    ?: error("Template catalog timed out")
+                _templates.value = parseCatalog(catalog)
+                _catalogLoaded.value = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _catalogUnavailable.value = true
+                throw error
+            }
         }
     }
 
     suspend fun loadHtml(ids: Collection<String>): Result<Unit> = runCatching {
         withContext(Dispatchers.Default) {
-            val requested = ids.mapNotNull { id ->
+            val requested = ids.filterNot { it == BundledInvoiceTemplate.ID }.mapNotNull { id ->
                 _templates.value.firstOrNull { it.id == canonicalId(id) }
-            }.filterNot { htmlById.containsKey(it.id) }
+            }.filterNot { htmlById.value.containsKey(it.id) }
             requested.chunked(6).forEach { batch ->
                 coroutineScope {
                     batch.map { template ->
                         async {
                             htmlMutex.withLock {
-                                htmlById[template.id] = httpClient.get(HTML_ROOT + template.path).body<String>()
+                                if (template.id !in htmlById.value) {
+                                    val html = httpClient.get(HTML_ROOT + template.path).body<String>()
+                                    htmlById.value = htmlById.value + (template.id to html)
+                                }
                             }
                         }
                     }.awaitAll()
@@ -73,7 +87,8 @@ internal object RemoteInvoiceTemplateStore {
         }
     }
 
-    fun htmlFor(id: String): String? = htmlById[canonicalId(id)]
+    fun htmlFor(id: String): String? =
+        if (id == BundledInvoiceTemplate.ID) BundledInvoiceTemplate.html else htmlById.value[canonicalId(id)]
 
     fun pathFor(id: String): String? = _templates.value.firstOrNull { it.id == canonicalId(id) }?.path
 
