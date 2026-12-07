@@ -1,10 +1,12 @@
 package com.example.freeinvoicegeneratorbydaybookcloud.ui.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.freeinvoicegeneratorbydaybookcloud.di.LocalAppContainer
@@ -42,6 +44,7 @@ fun DaybookNavGraph(
     settingsViewModel: SettingsViewModel
 ) {
     val navController = rememberNavController()
+    val currentEntry by navController.currentBackStackEntryAsState()
     val platformActions = LocalPlatformActions.current
     val container = LocalAppContainer.current
 
@@ -141,11 +144,10 @@ fun DaybookNavGraph(
                 onAdvanced = { navController.navigate("advanced_org") }
             )
         }
-        composable("create_details") {
+        composable("create_details") { entry ->
             CreateInvoiceDetailsScreen(
                 viewModel = createInvoiceViewModel,
-                onBack = {
-                    createInvoiceViewModel.startNewInvoice()
+                onBack = invoiceDraftExit(createInvoiceViewModel, currentEntry == entry) {
                     navController.popBackStack()
                 },
                 onNext = { navController.navigate("create_items") }
@@ -167,8 +169,11 @@ fun DaybookNavGraph(
                 navController.navigate("create_review")
             }
         }
-        composable("advanced_org") {
-            AdvancedOrganizationScreen(createInvoiceViewModel, { navController.popBackStack() }) {
+        composable("advanced_org") { entry ->
+            val onBack = invoiceDraftExit(createInvoiceViewModel, currentEntry == entry) {
+                navController.popBackStack()
+            }
+            AdvancedOrganizationScreen(createInvoiceViewModel, onBack) {
                 navController.navigate("advanced_customer")
             }
         }

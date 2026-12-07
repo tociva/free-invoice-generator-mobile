@@ -150,15 +150,4 @@ data class InvoiceUiModel(
     }
 }
 
-data class PdfActionState(
-    val isGeneratingPdf: Boolean = false
-)
-
-sealed interface InvoicePreviewEvent {
-    data class DownloadSuccess(val location: String) : InvoicePreviewEvent
-    data object DownloadError : InvoicePreviewEvent
-    data class ShareReady(val filePath: String, val fileName: String) : InvoicePreviewEvent
-    data object ShareError : InvoicePreviewEvent
-}
-
 enum class ThemeMode { SYSTEM, LIGHT, DARK }

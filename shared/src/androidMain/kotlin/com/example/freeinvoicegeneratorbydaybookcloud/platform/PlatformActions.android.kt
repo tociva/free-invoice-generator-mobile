@@ -1,31 +1,26 @@
 package com.example.freeinvoicegeneratorbydaybookcloud.platform
 
-import android.Manifest
 import android.content.Intent
 import android.app.Activity
 import android.content.ContextWrapper
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
-import android.view.ViewGroup
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalView
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import com.example.freeinvoicegeneratorbydaybookcloud.util.InvoiceDownloadNotifier
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.file.Files
 import java.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -101,7 +96,8 @@ private class AndroidPlatformActions : PlatformActions {
     override suspend fun createSharePdf(html: String, baseUrl: String, fileName: String): Result<String> =
         runCatching {
             withContext(Dispatchers.IO) {
-                val directory = File(context.cacheDir, "invoices").apply { mkdirs() }
+                val cache = File(context.cacheDir, "invoices").apply { mkdirs() }
+                val directory = Files.createTempDirectory(cache.toPath(), "preview-").toFile()
                 val file = File(directory, fileName)
                 try {
                     val writer = AndroidPdfBridge.writeHtml
@@ -110,46 +106,45 @@ private class AndroidPlatformActions : PlatformActions {
                     file.absolutePath
                 } catch (error: Exception) {
                     file.delete()
+                    directory.delete()
                     throw error
                 }
             }
         }
 
-    override suspend fun savePdfToDownloads(html: String, baseUrl: String, fileName: String): Result<String> =
-        runCatching {
-            val tempPath = createSharePdf(html, baseUrl, fileName).getOrThrow()
-            val tempFile = File(tempPath)
-            withContext(Dispatchers.IO) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val values = android.content.ContentValues().apply {
-                        put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
-                        put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/pdf")
-                        put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
-                        put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
-                    }
-                    val resolver = context.contentResolver
-                    val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                        ?: error("Unable to create Downloads entry.")
-                    try {
-                        resolver.openOutputStream(uri)?.use { output ->
-                            tempFile.inputStream().use { input -> input.copyTo(output) }
-                        } ?: error("Unable to open Downloads output stream.")
-                        values.clear()
-                        values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
-                        resolver.update(uri, values, null, null)
-                        uri.toString()
-                    } catch (error: Exception) {
-                        resolver.delete(uri, null, null)
-                        throw error
-                    }
-                } else {
-                    val downloads = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
-                        ?: error("Downloads directory is unavailable.")
-                    downloads.mkdirs()
-                    val target = File(downloads, tempFile.name)
-                    tempFile.copyTo(target, overwrite = true)
-                    Uri.fromFile(target).toString()
+    override suspend fun savePreviewedPdf(filePath: String): String =
+        withContext(Dispatchers.IO) {
+            val tempFile = File(filePath)
+            val fileName = tempFile.name
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/pdf")
+                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+                    put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
                 }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: error("Unable to create Downloads entry.")
+                try {
+                    resolver.openOutputStream(uri)?.use { output ->
+                        tempFile.inputStream().use { input -> input.copyTo(output) }
+                    } ?: error("Unable to open Downloads output stream.")
+                    values.clear()
+                    values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                    uri.toString()
+                } catch (error: Exception) {
+                    resolver.delete(uri, null, null)
+                    throw error
+                }
+            } else {
+                val downloads = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
+                    ?: error("Downloads directory is unavailable.")
+                downloads.mkdirs()
+                val target = File(downloads, tempFile.name)
+                tempFile.copyTo(target, overwrite = true)
+                Uri.fromFile(target).toString()
             }
         }
 
@@ -182,35 +177,6 @@ private class AndroidPlatformActions : PlatformActions {
     override fun requestDownloadNotificationPermission(onResult: (Boolean) -> Unit) {
         onResult(canShowDownloadNotification())
     }
-}
-
-@Composable
-actual fun HtmlWebView(html: String, baseUrl: String, modifier: Modifier) {
-    AndroidView(
-        modifier = modifier,
-        factory = { ctx ->
-            WebView(ctx).apply {
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                settings.javaScriptEnabled = false
-                settings.useWideViewPort = true
-                settings.loadWithOverviewMode = true
-                setInitialScale(0)
-                webViewClient = WebViewClient()
-                loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)
-                tag = html to baseUrl
-            }
-        },
-        update = { webView ->
-            val document = html to baseUrl
-            if (webView.tag != document) {
-                webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)
-                webView.tag = document
-            }
-        }
-    )
 }
 
 @Composable

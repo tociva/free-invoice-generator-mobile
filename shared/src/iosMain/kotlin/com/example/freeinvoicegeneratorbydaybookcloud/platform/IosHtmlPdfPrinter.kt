@@ -26,41 +26,47 @@ import kotlin.coroutines.resumeWithException
 
 internal suspend fun renderHtmlToPdfFile(html: String, baseUrl: String, filePath: String) {
     withContext(Dispatchers.Main) {
-        suspendCancellableCoroutine { continuation ->
-            val webView = WKWebView()
-            val delegate = object : NSObject(), WKNavigationDelegateProtocol {
-                override fun webView(webView: WKWebView, didFinishNavigation: WKNavigation?) {
-                    webView.createPDFWithConfiguration(WKPDFConfiguration()) { data, error ->
-                        if (error != null) {
-                            if (continuation.isActive) {
-                                continuation.resumeWithException(
-                                    IllegalStateException(error.localizedDescription?.toString() ?: "PDF generation failed")
-                                )
+        val webView = WKWebView()
+        var navigationDelegate: WKNavigationDelegateProtocol? = null
+        try {
+            suspendCancellableCoroutine { continuation ->
+                val delegate = object : NSObject(), WKNavigationDelegateProtocol {
+                    override fun webView(webView: WKWebView, didFinishNavigation: WKNavigation?) {
+                        if (!continuation.isActive) return
+                        webView.createPDFWithConfiguration(WKPDFConfiguration()) { data, error ->
+                            if (!continuation.isActive) return@createPDFWithConfiguration
+                            if (error != null) {
+                                if (continuation.isActive) {
+                                    continuation.resumeWithException(
+                                        IllegalStateException(error.localizedDescription?.toString() ?: "PDF generation failed")
+                                    )
+                                }
+                                return@createPDFWithConfiguration
                             }
-                            return@createPDFWithConfiguration
+                            if (data == null) {
+                                if (continuation.isActive) {
+                                    continuation.resumeWithException(IllegalStateException("PDF data is empty"))
+                                }
+                                return@createPDFWithConfiguration
+                            }
+                            runCatching { writeBytesToFile(nsDataToByteArray(data), filePath) }
+                                .onSuccess {
+                                    if (continuation.isActive) continuation.resume(Unit)
+                                }
+                                .onFailure { failure ->
+                                    if (continuation.isActive) continuation.resumeWithException(failure)
+                                }
                         }
-                        if (data == null) {
-                            if (continuation.isActive) {
-                                continuation.resumeWithException(IllegalStateException("PDF data is empty"))
-                            }
-                            return@createPDFWithConfiguration
-                        }
-                        runCatching { writeBytesToFile(nsDataToByteArray(data), filePath) }
-                            .onSuccess {
-                                if (continuation.isActive) continuation.resume(Unit)
-                            }
-                            .onFailure { failure ->
-                                if (continuation.isActive) continuation.resumeWithException(failure)
-                            }
                     }
                 }
+                navigationDelegate = delegate
+                webView.navigationDelegate = navigationDelegate
+                webView.loadHTMLString(html, baseURL = NSURL.URLWithString(baseUrl))
             }
-            webView.navigationDelegate = delegate
-            webView.loadHTMLString(html, baseURL = NSURL.URLWithString(baseUrl))
-            continuation.invokeOnCancellation {
-                webView.stopLoading()
-                webView.navigationDelegate = null
-            }
+        } finally {
+            // Keep the weak WebKit delegate alive until the suspend operation ends.
+            navigationDelegate?.let { webView.navigationDelegate = null }
+            webView.stopLoading()
         }
     }
 }

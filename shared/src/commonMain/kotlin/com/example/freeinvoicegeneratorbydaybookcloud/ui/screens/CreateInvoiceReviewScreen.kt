@@ -60,20 +60,12 @@ fun CreateInvoiceReviewScreen(
                 tonalElevation = 0.dp,
                 shadowElevation = 4.dp
             ) {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    SecondaryButton(
-                        text = "← Back",
-                        onClick = {
-                            viewModel.setStep(2)
-                            onBack()
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
                     PrimaryButton(
                         text = when {
                             isSaving -> "Saving…"
@@ -83,7 +75,6 @@ fun CreateInvoiceReviewScreen(
                             viewModel.updateItemOptions(uiState.internationalNumbering, roundOff.toMinor(uiState.decimalPlaces))
                             onSelectTemplate()
                         },
-                        modifier = Modifier.weight(1f),
                         enabled = !isSaving
                     )
                 }

@@ -5,8 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.freeinvoicegeneratorbydaybookcloud.data.preferences.BusinessSettingsRepository
 import com.example.freeinvoicegeneratorbydaybookcloud.data.preferences.InvoiceSettingsRepository
 import com.example.freeinvoicegeneratorbydaybookcloud.data.template.RemoteInvoiceTemplateStore
+import com.example.freeinvoicegeneratorbydaybookcloud.domain.calculation.InvoiceCalculationEngine
 import com.example.freeinvoicegeneratorbydaybookcloud.domain.model.Customer
-import com.example.freeinvoicegeneratorbydaybookcloud.domain.model.DateFormatOption
 import com.example.freeinvoicegeneratorbydaybookcloud.domain.model.Invoice
 import com.example.freeinvoicegeneratorbydaybookcloud.domain.model.InvoiceStatus
 import com.example.freeinvoicegeneratorbydaybookcloud.domain.model.InvoiceType
@@ -22,18 +22,16 @@ import com.example.freeinvoicegeneratorbydaybookcloud.platform.PlatformActions
 import com.example.freeinvoicegeneratorbydaybookcloud.shared.currentTimeMillis
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class CreateInvoiceViewModel(
     private val invoiceRepository: InvoiceRepository,
@@ -49,6 +47,11 @@ class CreateInvoiceViewModel(
     private val _uiState = MutableStateFlow(newState(InvoiceType.SIMPLE))
     val uiState: StateFlow<CreateInvoiceUiState> = _uiState.asStateFlow()
 
+    private var draftChanged = false
+    private var invoiceNumberEdited = false
+    private val _draftTemplateId = MutableStateFlow(currentInvoiceSettings.templateId)
+    internal val draftTemplateId = _draftTemplateId.asStateFlow()
+
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
 
@@ -58,15 +61,12 @@ class CreateInvoiceViewModel(
     private val _editingInvoiceId = MutableStateFlow<Long?>(null)
     val editingInvoiceId: StateFlow<Long?> = _editingInvoiceId.asStateFlow()
 
-    private val _pdfActionState = MutableStateFlow(PdfActionState())
-    val pdfActionState: StateFlow<PdfActionState> = _pdfActionState.asStateFlow()
-
-    private val _previewEvents = MutableSharedFlow<InvoicePreviewEvent>()
-    val previewEvents: SharedFlow<InvoicePreviewEvent> = _previewEvents.asSharedFlow()
-
     val invoices: StateFlow<List<InvoiceUiModel>> = invoiceRepository.observeInvoices()
         .map { invoices -> invoices.map { it.toUiModel() } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun observePreviewInvoice(invoiceId: Long) =
+        invoiceRepository.observeInvoiceById(invoiceId).map { it?.toUiModel() }
 
     val selectedTemplateId: StateFlow<String> = invoiceSettingsRepository.settings
         .map { it.templateId }
@@ -78,6 +78,7 @@ class CreateInvoiceViewModel(
 
     internal val remoteTemplates = RemoteInvoiceTemplateStore.templates
     internal val templateCatalogLoaded = RemoteInvoiceTemplateStore.catalogLoaded
+    internal val templateCatalogUnavailable = RemoteInvoiceTemplateStore.catalogUnavailable
     private val _templatePageLoading = MutableStateFlow(false)
     internal val templatePageLoading = _templatePageLoading.asStateFlow()
     private val _templatePageError = MutableStateFlow<String?>(null)
@@ -88,12 +89,11 @@ class CreateInvoiceViewModel(
     private var lastSuggestedInvoiceNumber = "${currentInvoiceSettings.prefix}001"
 
     init {
-        viewModelScope.launch { runCatching { RemoteInvoiceTemplateStore.load() } }
         viewModelScope.launch {
             invoices.collect { saved ->
                 val next = nextInvoiceNumber(saved)
                 _uiState.update { state ->
-                    if (state.invoiceNumber == lastSuggestedInvoiceNumber) {
+                    if (editingInvoice == null && !invoiceNumberEdited && state.invoiceNumber == lastSuggestedInvoiceNumber) {
                         state.copy(invoiceNumber = next)
                     } else {
                         state
@@ -106,7 +106,7 @@ class CreateInvoiceViewModel(
             invoiceSettingsRepository.settings.collect { settings ->
                 val previous = currentInvoiceSettings
                 currentInvoiceSettings = settings
-                if (_editingInvoiceId.value == null) {
+                if (_editingInvoiceId.value == null && settings != previous && !draftChanged) {
                     _uiState.update { state ->
                         state.copy(
                             invoiceNumber = settings.prefix + state.invoiceNumber.removePrefix(previous.prefix),
@@ -122,9 +122,13 @@ class CreateInvoiceViewModel(
     }
 
     fun selectInvoiceType(type: InvoiceType) {
+        draftChanged = false
+        invoiceNumberEdited = false
+        _draftTemplateId.value = currentInvoiceSettings.templateId
         editingInvoice = null
         _editingInvoiceId.value = null
-        _uiState.value = newState(type).copy(invoiceNumber = nextInvoiceNumber(invoices.value))
+        lastSuggestedInvoiceNumber = nextInvoiceNumber(invoices.value)
+        _uiState.value = newState(type).copy(invoiceNumber = lastSuggestedInvoiceNumber)
     }
 
     internal fun loadTemplatePage(templateIds: List<String>) {
@@ -150,254 +154,65 @@ class CreateInvoiceViewModel(
         loadTemplatePage(templateIds)
     }
 
-    internal fun isTemplateLoaded(templateId: String): Boolean =
-        RemoteInvoiceTemplateStore.htmlFor(templateId) != null
+    internal fun retryTemplateCatalog() {
+        viewModelScope.launch { runCatching { RemoteInvoiceTemplateStore.load() } }
+    }
 
     fun setStep(step: Int) {
         _uiState.update { it.copy(currentStep = step) }
     }
 
-    fun updateOrganization(name: String, address: String) {
-        _uiState.update { it.copy(organizationName = name, organizationAddress = address) }
-    }
+    internal fun hasDraftChanges(): Boolean = draftChanged
 
-    fun updateOrganizationLogo(logoPath: String?) {
-        _uiState.update { it.copy(organizationLogoPath = logoPath) }
-    }
-
-    fun updateCustomer(name: String, address: String) {
-        _uiState.update { it.copy(customerName = name, customerAddress = address) }
-    }
-
-    fun updateInvoiceDetails(number: String, date: String, due: String) {
-        _uiState.update { it.copy(invoiceNumber = number, invoiceDate = date, dueDate = due) }
-    }
-
-    fun updateCurrency(currencyCode: String, currencySymbol: String, decimalPlaces: Int) {
-        _uiState.update {
-            it.copy(
-                currencyCode = currencyCode,
-                currencySymbol = currencySymbol,
-                decimalPlaces = decimalPlaces.coerceIn(0, 3)
-            )
+    internal fun updateDraft(transform: CreateInvoiceUiState.() -> CreateInvoiceUiState) {
+        val previous = _uiState.value
+        val next = previous.transform()
+        if (next != previous) {
+            draftChanged = true
+            if (next.invoiceNumber != previous.invoiceNumber) invoiceNumberEdited = true
+            _uiState.value = next
         }
     }
 
-    fun updateDateFormat(dateFormat: DateFormatOption) {
-        _uiState.update { it.copy(dateFormat = dateFormat) }
-    }
-
-    fun selectInvoiceTemplate(templateId: String) {
-        invoiceSettingsRepository.updateTemplate(templateId)
-    }
-
-    fun updateAdvancedOrganization(
-        name: String,
-        address: String,
-        country: String,
-        email: String,
-        mobile: String,
-        gstin: String,
-        authorityName: String,
-        designation: String,
-        logoPath: String?
-    ) {
-        _uiState.update {
-            it.copy(
-                organizationName = name,
-                organizationAddress = address,
-                organizationCountry = country,
-                organizationEmail = email,
-                organizationMobile = mobile,
-                organizationGstin = gstin.uppercase(),
-                authorityName = authorityName,
-                authorityDesignation = designation,
-                organizationLogoPath = logoPath
-            )
-        }
-    }
-
-    fun updateAdvancedCustomer(
-        name: String,
-        address: String,
-        country: String,
-        mobile: String,
-        email: String,
-        gstin: String
-    ) {
-        _uiState.update {
-            it.copy(
-                customerName = name,
-                customerAddress = address,
-                customerCountry = country,
-                customerMobile = mobile,
-                customerEmail = email,
-                customerGstin = gstin.uppercase()
-            )
-        }
-    }
-
-    fun updateConfiguration(
-        number: String,
-        date: String,
-        due: String,
-        currencyCode: String,
-        currencySymbol: String,
-        decimalPlaces: Int,
-        deliveryState: String,
-        taxOption: TaxOption,
-        dateFormat: DateFormatOption,
-        showDescription: Boolean,
-        showDiscount: Boolean
-    ) {
-        _uiState.update {
-            it.copy(
-                invoiceNumber = number,
-                invoiceDate = date,
-                dueDate = due,
-                currencyCode = currencyCode,
-                currencySymbol = currencySymbol,
-                decimalPlaces = decimalPlaces.coerceIn(0, 3),
-                deliveryState = deliveryState,
-                taxOption = taxOption,
-                dateFormat = dateFormat,
-                showItemDescription = showDescription,
-                showItemDiscount = showDiscount
-            )
-        }
+    internal fun selectDraftTemplate(templateId: String) {
+        if (_draftTemplateId.value == templateId) return
+        draftChanged = true
+        _draftTemplateId.value = templateId
     }
 
     fun updateItemOptions(internationalNumbering: Boolean, roundOffMinor: Long) {
-        _uiState.update { it.copy(internationalNumbering = internationalNumbering, roundOffMinor = roundOffMinor) }
+        updateDraft { copy(internationalNumbering = internationalNumbering, roundOffMinor = roundOffMinor) }
     }
 
-    fun updatePaymentAndAdditional(
-        method: PaymentMethod,
-        accountNumber: String,
-        owner: String,
-        bank: String,
-        upi: String,
-        notes: String,
-        terms: String
-    ) {
-        _uiState.update {
-            it.copy(
-                paymentMethod = method,
-                accountNumber = accountNumber,
-                accountOwnerName = owner,
-                bankName = bank,
-                upiId = upi,
-                additionalNotes = notes,
-                termsAndConditions = terms
-            )
+    internal fun saveItem(item: InvoiceItemUiModel) {
+        updateDraft {
+            val calculated = InvoiceCalculationEngine.calculateItem(
+                invoiceType,
+                taxOption,
+                item.toDomainInput()
+            ).toUiItem().copy(id = item.id)
+            val updatedItems = if (items.any { it.id == item.id }) {
+                items.map { if (it.id == item.id) calculated else it }
+            } else {
+                items + calculated
+            }
+            copy(items = updatedItems)
         }
     }
-
-    fun updateAdditional(notes: String, terms: String) {
-        _uiState.update { it.copy(additionalNotes = notes, termsAndConditions = terms) }
-    }
-
-    fun addItem(
-        name: String,
-        quantity: Int,
-        unitPriceMinor: Long,
-        description: String = "",
-        discountPercent: Double = 0.0,
-        taxPercent: Double = _uiState.value.taxRatePercent.toDouble()
-    ) {
-        val state = _uiState.value
-        val item = InvoiceItemUiModel(
-            name = name,
-            description = description,
-            quantity = quantity,
-            unitPriceMinor = unitPriceMinor,
-            discountPercent = if (state.showItemDiscount) discountPercent else 0.0,
-            cgstPercent = if (state.taxOption == TaxOption.CGST_SGST) taxPercent / 2.0 else 0.0,
-            sgstPercent = if (state.taxOption == TaxOption.CGST_SGST) taxPercent / 2.0 else 0.0,
-            igstPercent = if (state.taxOption == TaxOption.IGST) taxPercent else 0.0
-        )
-        _uiState.update { it.copy(items = it.items + item.withCalculatedAmounts(state.invoiceType, state.taxOption)) }
-    }
-
-    fun updateItem(
-        itemId: String,
-        name: String,
-        quantity: Int,
-        unitPriceMinor: Long,
-        description: String = "",
-        discountPercent: Double = 0.0,
-        taxPercent: Double = _uiState.value.taxRatePercent.toDouble()
-    ) {
-        val state = _uiState.value
-        _uiState.update { current ->
-            current.copy(
-                items = current.items.map { item ->
-                    if (item.id != itemId) {
-                        item
-                    } else {
-                        item.copy(
-                            name = name,
-                            description = description,
-                            quantity = quantity,
-                            unitPriceMinor = unitPriceMinor,
-                            discountPercent = if (state.showItemDiscount) discountPercent else 0.0,
-                            cgstPercent = if (state.taxOption == TaxOption.CGST_SGST) taxPercent / 2.0 else 0.0,
-                            sgstPercent = if (state.taxOption == TaxOption.CGST_SGST) taxPercent / 2.0 else 0.0,
-                            igstPercent = if (state.taxOption == TaxOption.IGST) taxPercent else 0.0
-                        ).withCalculatedAmounts(state.invoiceType, state.taxOption)
-                    }
-                }
-            )
-        }
-    }
-
-    private fun InvoiceItemUiModel.withCalculatedAmounts(
-        invoiceType: InvoiceType,
-        taxOption: TaxOption
-    ): InvoiceItemUiModel {
-        val subtotal = unitPriceMinor * quantity
-        if (invoiceType == InvoiceType.SIMPLE) {
-            return copy(
-                lineSubtotalMinor = subtotal,
-                discountPercent = 0.0,
-                discountMinor = 0L,
-                taxableAmountMinor = subtotal,
-                cgstPercent = 0.0,
-                sgstPercent = 0.0,
-                igstPercent = 0.0,
-                taxAmountMinor = 0L,
-                totalMinor = subtotal
-            )
-        }
-
-        val discount = percentage(subtotal, discountPercent)
-        val taxable = (subtotal - discount).coerceAtLeast(0L)
-        val tax = when (taxOption) {
-            TaxOption.CGST_SGST -> percentage(taxable, cgstPercent) + percentage(taxable, sgstPercent)
-            TaxOption.IGST -> percentage(taxable, igstPercent)
-            TaxOption.NON_TAXABLE -> 0L
-        }
-        return copy(
-            lineSubtotalMinor = subtotal,
-            discountMinor = discount,
-            taxableAmountMinor = taxable,
-            taxAmountMinor = tax,
-            totalMinor = taxable + tax
-        )
-    }
-
-    private fun percentage(amountMinor: Long, percent: Double): Long =
-        kotlin.math.round(amountMinor * percent / 100.0).toLong()
 
     fun removeItem(itemId: String) {
-        _uiState.update { it.copy(items = it.items.filterNot { item -> item.id == itemId }) }
+        updateDraft { copy(items = items.filterNot { item -> item.id == itemId }) }
     }
 
     fun startNewInvoice() {
+        draftChanged = false
+        invoiceNumberEdited = false
+        _draftTemplateId.value = currentInvoiceSettings.templateId
         editingInvoice = null
         _editingInvoiceId.value = null
         _saveError.value = null
-        _uiState.value = newState(InvoiceType.SIMPLE).copy(invoiceNumber = nextInvoiceNumber(invoices.value))
+        lastSuggestedInvoiceNumber = nextInvoiceNumber(invoices.value)
+        _uiState.value = newState(InvoiceType.SIMPLE).copy(invoiceNumber = lastSuggestedInvoiceNumber)
     }
 
     fun beginEditing(invoiceId: Long, onReady: () -> Unit) {
@@ -406,6 +221,9 @@ class CreateInvoiceViewModel(
                 _saveError.value = "Invoice not found."
                 return@launch
             }
+            draftChanged = false
+            invoiceNumberEdited = false
+            _draftTemplateId.value = currentInvoiceSettings.templateId
             editingInvoice = invoice
             _editingInvoiceId.value = invoice.id
             _saveError.value = null
@@ -467,53 +285,22 @@ class CreateInvoiceViewModel(
         }
     }
 
-    fun downloadInvoicePdf(invoiceId: Long) {
-        if (_pdfActionState.value.isGeneratingPdf) return
-        val invoice = invoices.value.firstOrNull { it.id == invoiceId } ?: return
-        _pdfActionState.value = PdfActionState(isGeneratingPdf = true)
-        viewModelScope.launch {
-            val templateId = selectedTemplateId.value
-            runCatching {
+    suspend fun prepareInvoicePdf(invoice: InvoiceUiModel, templateId: String): String =
+        withTimeoutOrNull(45_000L) {
+            if (RemoteInvoiceTemplateStore.htmlFor(templateId) == null) {
                 RemoteInvoiceTemplateStore.load()
                 RemoteInvoiceTemplateStore.loadHtml(listOf(templateId)).getOrThrow()
             }
-            val html = InvoiceHtmlRenderer.render(platformActions, invoice, templateId)
-            val baseUrl = InvoiceHtmlRenderer.baseUrl(templateId)
-            val fileName = safePdfFileName(invoice.invoiceNumber)
-            val result = withContext(Dispatchers.Default) {
-                platformActions.savePdfToDownloads(html, baseUrl, fileName)
+            val html = withContext(Dispatchers.Default) {
+                val logo = platformActions.logoToBase64DataUri(invoice.organizationLogoPath)
+                InvoiceHtmlRenderer.render(invoice, templateId, logo)
             }
-            result
-                .onSuccess { _previewEvents.emit(InvoicePreviewEvent.DownloadSuccess(it)) }
-                .onFailure { _previewEvents.emit(InvoicePreviewEvent.DownloadError) }
-            _pdfActionState.value = PdfActionState()
-        }
-    }
-
-    fun shareInvoicePdf(invoiceId: Long) {
-        if (_pdfActionState.value.isGeneratingPdf) return
-        val invoice = invoices.value.firstOrNull { it.id == invoiceId } ?: return
-        _pdfActionState.value = PdfActionState(isGeneratingPdf = true)
-        viewModelScope.launch {
-            val templateId = selectedTemplateId.value
-            runCatching {
-                RemoteInvoiceTemplateStore.load()
-                RemoteInvoiceTemplateStore.loadHtml(listOf(templateId)).getOrThrow()
-            }
-            val html = InvoiceHtmlRenderer.render(platformActions, invoice, templateId)
-            val baseUrl = InvoiceHtmlRenderer.baseUrl(templateId)
-            val fileName = safePdfFileName(invoice.invoiceNumber)
-            val result = withContext(Dispatchers.Default) {
-                platformActions.createSharePdf(html, baseUrl, fileName).map { path ->
-                    path to fileName
-                }
-            }
-            result
-                .onSuccess { (path, name) -> _previewEvents.emit(InvoicePreviewEvent.ShareReady(path, name)) }
-                .onFailure { _previewEvents.emit(InvoicePreviewEvent.ShareError) }
-            _pdfActionState.value = PdfActionState()
-        }
-    }
+            platformActions.createSharePdf(
+                html,
+                InvoiceHtmlRenderer.baseUrl(templateId),
+                safePdfFileName(invoice.invoiceNumber)
+            ).getOrThrow()
+        } ?: error("PDF preparation timed out")
 
     private fun safePdfFileName(invoiceNumber: String): String {
         val safeNumber = invoiceNumber.replace(Regex("[^A-Za-z0-9._-]+"), "_")
@@ -524,6 +311,7 @@ class CreateInvoiceViewModel(
     fun createInvoice(onSuccess: (Long) -> Unit) {
         if (_isSaving.value) return
         val state = _uiState.value
+        val templateId = _draftTemplateId.value
         _isSaving.value = true
         _saveError.value = null
         viewModelScope.launch {
@@ -625,6 +413,9 @@ class CreateInvoiceViewModel(
                     invoiceRepository.updateInvoice(invoice, calculation.items, payment)
                     existing.id
                 }
+                invoiceSettingsRepository.updateTemplate(templateId)
+                draftChanged = false
+                invoiceNumberEdited = false
                 editingInvoice = null
                 _editingInvoiceId.value = null
                 _uiState.value = newState(InvoiceType.SIMPLE).copy(

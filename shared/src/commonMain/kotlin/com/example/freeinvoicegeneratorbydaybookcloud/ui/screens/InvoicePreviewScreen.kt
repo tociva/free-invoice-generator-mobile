@@ -1,39 +1,25 @@
 package com.example.freeinvoicegeneratorbydaybookcloud.ui.screens
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.freeinvoicegeneratorbydaybookcloud.pdf.InvoiceHtmlRenderer
-import com.example.freeinvoicegeneratorbydaybookcloud.platform.HtmlWebView
+import com.example.freeinvoicegeneratorbydaybookcloud.data.template.BundledInvoiceTemplate
 import com.example.freeinvoicegeneratorbydaybookcloud.platform.LocalPlatformActions
+import com.example.freeinvoicegeneratorbydaybookcloud.platform.PdfDocumentView
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.components.DaybookTopBar
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.CreateInvoiceViewModel
-import com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.InvoicePreviewEvent
-import com.example.freeinvoicegeneratorbydaybookcloud.util.formatMoney
-import com.example.freeinvoicegeneratorbydaybookcloud.domain.model.InvoiceType
-import com.example.freeinvoicegeneratorbydaybookcloud.domain.model.PaymentMethod
-import com.example.freeinvoicegeneratorbydaybookcloud.domain.model.TaxOption
-import com.example.freeinvoicegeneratorbydaybookcloud.util.amountInWords
+import com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.InvoiceUiModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @Composable
 fun InvoicePreviewScreen(
@@ -43,863 +29,171 @@ fun InvoicePreviewScreen(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val invoices by viewModel.invoices.collectAsStateWithLifecycle()
-    val pdfActionState by viewModel.pdfActionState.collectAsStateWithLifecycle()
-    val selectedTemplateId by viewModel.selectedTemplateId.collectAsStateWithLifecycle()
-    val catalogLoaded by viewModel.templateCatalogLoaded.collectAsStateWithLifecycle()
-    val templateLoading by viewModel.templatePageLoading.collectAsStateWithLifecycle()
-    val templateError by viewModel.templatePageError.collectAsStateWithLifecycle()
-    val templateLoaded = viewModel.isTemplateLoaded(selectedTemplateId)
-    LaunchedEffect(selectedTemplateId, catalogLoaded, templateLoading) {
-        if (catalogLoaded && !templateLoading && !templateLoaded) {
-            viewModel.loadTemplatePage(listOf(selectedTemplateId))
+    val preferredTemplateId by viewModel.selectedTemplateId.collectAsStateWithLifecycle()
+    var useOfflineTemplate by remember(invoiceId, preferredTemplateId) { mutableStateOf(false) }
+    val templateId = if (useOfflineTemplate) BundledInvoiceTemplate.ID else preferredTemplateId
+    var invoice by remember(invoiceId) { mutableStateOf<InvoiceUiModel?>(null) }
+    var invoiceLoaded by remember(invoiceId) { mutableStateOf(false) }
+    LaunchedEffect(viewModel, invoiceId) {
+        viewModel.observePreviewInvoice(invoiceId).collect {
+            invoice = it
+            invoiceLoaded = true
         }
     }
-    val templateStyle = invoicePreviewTemplateStyle(selectedTemplateId)
-    val invoice = invoices.firstOrNull { it.id == invoiceId }
-    var showDeleteConfirmation by remember { mutableStateOf(false) }
+    val currentInvoice = invoice
     val platform = LocalPlatformActions.current
-
-    LaunchedEffect(viewModel) {
-        viewModel.previewEvents.collect { event ->
-            when (event) {
-                is InvoicePreviewEvent.DownloadSuccess -> platform.onDownloadSuccess(event.location)
-                InvoicePreviewEvent.DownloadError -> platform.onDownloadError()
-                is InvoicePreviewEvent.ShareReady -> platform.sharePdfFile(event.filePath)
-                InvoicePreviewEvent.ShareError -> platform.showToast("Unable to share invoice")
-            }
-        }
-    }
+    val snackbar = remember { SnackbarHostState() }
+    var showDeleteConfirmation by remember { mutableStateOf(false) }
 
     if (showDeleteConfirmation) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirmation = false },
-            icon = {
-                Icon(
-                    Icons.Default.Delete,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error
-                )
-            },
-            title = { Text("Delete Invoice?") },
-            text = { Text("This action cannot be undone. The invoice and all its items will be permanently deleted.") },
+            title = { Text("Delete invoice?") },
+            text = { Text("This permanently deletes the invoice and its items.") },
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteConfirmation = false
                     onDelete()
-                }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
-                }
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirmation = false }) { Text("Cancel") }
-            },
-            shape = RoundedCornerShape(20.dp)
+            }
         )
     }
 
-    if (invoice == null) {
-        Scaffold(
-            topBar = {
-                DaybookTopBar(
-                    title = "Invoice",
-                    onNavigationClick = onBack,
-                    navigationIcon = Icons.AutoMirrored.Filled.ArrowBack
-                )
-            }
-        ) { padding ->
-            Box(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentAlignment = Alignment.Center
-            ) { CircularProgressIndicator() }
-        }
-        return
-    }
+    // A changed invoice or template must never leave the previous PDF available for export.
+    key(currentInvoice, templateId) {
+        var attempt by remember { mutableIntStateOf(0) }
+        val scope = rememberCoroutineScope()
+        key(attempt) {
+            var pdfPath by remember { mutableStateOf<String?>(null) }
+            var error by remember { mutableStateOf<String?>(null) }
+            var ready by remember { mutableStateOf(false) }
+            var saving by remember { mutableStateOf(false) }
 
-    Scaffold(
-        topBar = {
-            DaybookTopBar(
-                title = "Invoice Preview",
-                onNavigationClick = onBack,
-                navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
-                actions = {
-                    IconButton(
-                        onClick = { viewModel.shareInvoicePdf(invoiceId) },
-                        enabled = !pdfActionState.isGeneratingPdf
-                    ) {
-                        Icon(Icons.Default.Share, contentDescription = "Share")
+            LaunchedEffect(Unit) {
+                if (currentInvoice == null) return@LaunchedEffect
+                try {
+                    pdfPath = viewModel.prepareInvoicePdf(currentInvoice, templateId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    error = if (templateId == BundledInvoiceTemplate.ID) {
+                        "Couldn't prepare the PDF. Try again."
+                    } else {
+                        "Couldn't prepare this PDF. Try again or use the offline template."
                     }
-                    IconButton(onClick = onEdit) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit")
-                    }
-                    IconButton(onClick = { showDeleteConfirmation = true }) {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = "Delete",
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
-            )
-        },
-        bottomBar = {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 0.dp,
-                shadowElevation = 4.dp
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    PreviewActionButton(
-                        icon = Icons.Default.Download,
-                        label = if (pdfActionState.isGeneratingPdf) "Generating PDF..." else "Download",
-                        enabled = !pdfActionState.isGeneratingPdf,
-                        onClick = { viewModel.downloadInvoicePdf(invoiceId) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    PreviewActionButton(
-                        icon = Icons.Default.Share,
-                        label = if (pdfActionState.isGeneratingPdf) "Generating PDF..." else "Share",
-                        enabled = !pdfActionState.isGeneratingPdf,
-                        onClick = { viewModel.shareInvoicePdf(invoiceId) },
-                        modifier = Modifier.weight(1f)
-                    )
                 }
             }
-        },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp)
-        ) {
-            if (!catalogLoaded || templateLoading || !templateLoaded) {
-                if (templateError != null) {
-                    Text(templateError!!, color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { viewModel.retryTemplatePage(listOf(selectedTemplateId)) }) {
-                        Text("Retry template")
-                    }
-                } else {
-                    CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
-                    Text("Loading invoice template…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else {
-                HtmlInvoicePreview(
-                    invoice = invoice,
-                    templateId = selectedTemplateId,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            if (false) {
-            // ── Invoice Document Card ─────────────────────────────────
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(templateStyle.cardCornerRadius),
-                colors = CardDefaults.cardColors(containerColor = templateStyle.documentColor),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-            ) {
-                Column {
-                    InvoicePreviewHeader(invoice = invoice, templateStyle = templateStyle)
 
-                    // Document body
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        // From / To row
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "FROM",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    letterSpacing = 0.8.sp
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = invoice.organizationName,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
-                                Text(
-                                    text = invoice.organizationAddress,
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (invoice.invoiceType == InvoiceType.ADVANCED) {
-                                    PreviewDetail(invoice.organizationCountry)
-                                    PreviewDetail(invoice.organizationEmail)
-                                    PreviewDetail(invoice.organizationMobile)
-                                    PreviewDetail(invoice.organizationGstin, "GSTIN: ")
-                                    PreviewDetail(listOf(invoice.authorityName, invoice.authorityDesignation).filter { it.isNotBlank() }.joinToString(", "))
-                                }
+            val file = pdfPath
+            val canExport = file != null && ready && error == null && !saving
+            Scaffold(
+                topBar = {
+                    DaybookTopBar(
+                        title = "PDF preview",
+                        onNavigationClick = onBack,
+                        actions = {
+                            IconButton(onClick = onEdit, enabled = invoice != null && !saving) {
+                                Icon(Icons.Default.Edit, contentDescription = "Edit invoice")
                             }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                horizontalAlignment = Alignment.End
+                            IconButton(
+                                onClick = { showDeleteConfirmation = true },
+                                enabled = invoice != null && !saving
                             ) {
-                                Text(
-                                    text = "BILL TO",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    letterSpacing = 0.8.sp
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = invoice.customerName,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    textAlign = TextAlign.End
-                                )
-                                Text(
-                                    text = invoice.customerAddress,
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.End
-                                )
-                                if (invoice.invoiceType == InvoiceType.ADVANCED) {
-                                    PreviewDetail(invoice.customerCountry, alignEnd = true)
-                                    PreviewDetail(invoice.customerMobile, alignEnd = true)
-                                    PreviewDetail(invoice.customerEmail, alignEnd = true)
-                                    PreviewDetail(invoice.customerGstin, "GSTIN: ", true)
-                                }
+                                Icon(Icons.Default.Delete, contentDescription = "Delete invoice")
                             }
                         }
-
-                        // Dates row
+                    )
+                },
+                snackbarHost = { SnackbarHost(snackbar) },
+                bottomBar = {
+                    Surface(shadowElevation = 4.dp) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            DateBadge(label = "Issue Date", value = invoice.date, modifier = Modifier.weight(1f))
-                            DateBadge(label = "Due Date", value = invoice.dueDate, modifier = Modifier.weight(1f))
-                        }
-                        if (invoice.invoiceType == InvoiceType.ADVANCED && invoice.deliveryState.isNotBlank()) {
-                            PreviewDetail(invoice.deliveryState, "Delivery State: ")
-                        }
-
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                            thickness = 0.8.dp
-                        )
-
-                        // Items table
-                        Column {
-                            // Header
-                            Text(
-                                text = "ITEMS",
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(
-                                        templateStyle.tableHeaderColor,
-                                        RoundedCornerShape(8.dp)
-                                    )
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-
-                            Spacer(modifier = Modifier.height(4.dp))
-
-                            invoice.items.forEachIndexed { index, item ->
-                                val bg = if (index % 2 == 0) Color.Transparent
-                                         else MaterialTheme.colorScheme.surfaceContainerLowest
-                                InvoicePreviewRow(
-                                    description = if (invoice.showItemDescription && item.description.isNotBlank()) "${item.name}\n${item.description}" else item.name,
-                                    qty = item.quantity,
-                                    unitPriceMinor = item.unitPriceMinor,
-                                    totalMinor = item.totalMinor,
-                                    currencySymbol = invoice.currencySymbol,
-                                    decimalPlaces = invoice.decimalPlaces,
-                                    internationalNumbering = invoice.internationalNumbering,
-                                    bgColor = bg
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                            thickness = 0.8.dp
-                        )
-
-                        // Totals
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            val money: (Long) -> String = { formatMoney(it, invoice.currencySymbol, invoice.decimalPlaces, invoice.internationalNumbering) }
-                            TotalRow("Subtotal", money(invoice.subtotalMinor))
-                            if (invoice.discountMinor != 0L) TotalRow("Discount", "- ${money(invoice.discountMinor)}")
-                            if (invoice.invoiceType == InvoiceType.ADVANCED && invoice.taxAmountMinor != 0L) {
-                                when (invoice.taxOption) {
-                                    TaxOption.CGST_SGST -> {
-                                        val cgst = invoice.taxAmountMinor / 2
-                                        val sgst = invoice.taxAmountMinor - cgst
-                                        TotalRow("CGST (${invoice.taxRatePercent / 2}%)", money(cgst))
-                                        TotalRow("SGST (${invoice.taxRatePercent / 2}%)", money(sgst))
+                            OutlinedButton(
+                                onClick = {
+                                    if (file != null && !saving) {
+                                        saving = true
+                                        scope.launch {
+                                            try {
+                                                platform.savePreviewedPdf(file)?.let {
+                                                    platform.onDownloadSuccess(it)
+                                                }
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
+                                            } catch (_: Exception) {
+                                                snackbar.showSnackbar("Couldn't save the PDF. Try again.")
+                                            } finally {
+                                                saving = false
+                                            }
+                                        }
                                     }
-                                    TaxOption.IGST -> TotalRow("IGST (${invoice.taxRatePercent}%)", money(invoice.taxAmountMinor))
-                                    TaxOption.NON_TAXABLE -> Unit
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                },
+                                enabled = canExport,
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Text(
-                                    text = "Grand Total",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = 0.5.sp
-                                )
-                                Text(
-                                    text = money(invoice.totalMinor),
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = templateStyle.accentColor
-                                )
+                                Icon(Icons.Default.Download, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (saving) "Saving…" else "Save PDF")
                             }
-                            if (invoice.roundOffMinor != 0L) TotalRow("Round Off", money(invoice.roundOffMinor))
-                            PreviewTextBlock(
-                                "AMOUNT IN WORDS",
-                                amountInWords(invoice.totalMinor, invoice.currencyCode, invoice.decimalPlaces),
-                                valueFontSizeSp = 14
-                            )
-                        }
-
-                        if (invoice.invoiceType == InvoiceType.ADVANCED && invoice.paymentDetails?.paymentMethod != PaymentMethod.NONE) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text("PAYMENT DETAILS", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                PreviewDetail(invoice.paymentDetails?.paymentMethod?.name.orEmpty(), "Method: ")
-                                PreviewDetail(invoice.paymentDetails?.accountOwnerName.orEmpty(), "Account Owner: ")
-                                PreviewDetail(invoice.paymentDetails?.accountNumber.orEmpty(), "Account: ")
-                                PreviewDetail(invoice.paymentDetails?.bankName.orEmpty(), "Bank: ")
-                                PreviewDetail(invoice.paymentDetails?.upiId.orEmpty(), "UPI: ")
+                            Button(
+                                onClick = {
+                                    if (file != null) {
+                                        try {
+                                            platform.sharePdfFile(file)
+                                        } catch (_: Exception) {
+                                            scope.launch {
+                                                snackbar.showSnackbar("Couldn't share the PDF. Try again.")
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = canExport,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Share PDF")
                             }
                         }
-                        if (invoice.additionalNotes.isNotBlank()) PreviewTextBlock("NOTES", invoice.additionalNotes)
-                        if (invoice.termsAndConditions.isNotBlank()) PreviewTextBlock("TERMS AND CONDITIONS", invoice.termsAndConditions)
-
+                    }
+                }
+            ) { padding ->
+                Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                    val message = error
+                    when {
+                        invoiceLoaded && currentInvoice == null -> Text("Invoice not found")
+                        message != null -> Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(message)
+                            Button(onClick = { attempt++ }) { Text("Retry") }
+                            if (templateId != BundledInvoiceTemplate.ID) {
+                                TextButton(onClick = { useOfflineTemplate = true }) { Text("Use Modern Teal offline") }
+                            }
+                        }
+                        file != null -> PdfDocumentView(
+                            filePath = file,
+                            modifier = Modifier.fillMaxSize(),
+                            onReady = { ready = true },
+                            onError = { error = "Couldn't open the generated PDF. Try again." }
+                        )
+                        else -> Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator()
+                            Text("Preparing PDF…")
+                        }
                     }
                 }
             }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
         }
-    }
-}
-
-@Composable
-private fun HtmlInvoicePreview(
-    invoice: com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.InvoiceUiModel,
-    templateId: String,
-    modifier: Modifier = Modifier
-) {
-    val platform = LocalPlatformActions.current
-    val html = remember(invoice, templateId) {
-        InvoiceHtmlRenderer.render(platform, invoice, templateId)
-    }
-
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
-        HtmlWebView(
-            html = html,
-            baseUrl = InvoiceHtmlRenderer.baseUrl(templateId),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(760.dp)
-        )
-    }
-}
-
-
-private data class InvoicePreviewTemplateStyle(
-    val headerColor: Color,
-    val onHeaderColor: Color,
-    val accentColor: Color,
-    val documentColor: Color,
-    val tableHeaderColor: Color,
-    val cardCornerRadius: Dp,
-    val layout: InvoiceTemplateLayout
-)
-
-@Composable
-private fun InvoicePreviewHeader(
-    invoice: com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.InvoiceUiModel,
-    templateStyle: InvoicePreviewTemplateStyle
-) {
-    val topShape = RoundedCornerShape(
-        topStart = templateStyle.cardCornerRadius,
-        topEnd = templateStyle.cardCornerRadius
-    )
-    val logo: @Composable (Modifier, Alignment) -> Unit = { modifier, alignment ->
-        invoice.organizationLogoPath?.let {
-            OrganizationLogo(uri = it, modifier = modifier, contentAlignment = alignment)
-        }
-    }
-
-    when (templateStyle.layout) {
-        InvoiceTemplateLayout.CENTERED -> {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(templateStyle.headerColor, topShape)
-                    .padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                logo(Modifier.widthIn(max = 86.dp).height(46.dp), Alignment.Center)
-                Spacer(Modifier.height(10.dp))
-                Text("INVOICE", fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, color = templateStyle.onHeaderColor, letterSpacing = 2.sp)
-                Text("# ${invoice.invoiceNumber}", fontSize = 13.sp, color = templateStyle.onHeaderColor.copy(alpha = 0.82f))
-            }
-        }
-        InvoiceTemplateLayout.SIDE_RAIL -> {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(templateStyle.documentColor, topShape)
-                    .padding(end = 18.dp, top = 18.dp, bottom = 18.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(18.dp)
-                        .height(78.dp)
-                        .background(templateStyle.headerColor, RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp))
-                )
-                Spacer(Modifier.width(16.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("INVOICE", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = templateStyle.headerColor, letterSpacing = 1.sp)
-                    Text("# ${invoice.invoiceNumber}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                logo(Modifier.widthIn(max = 86.dp).height(48.dp), Alignment.CenterEnd)
-            }
-        }
-        InvoiceTemplateLayout.TOP_STRIPE, InvoiceTemplateLayout.LEDGER -> {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(templateStyle.documentColor, topShape)
-            ) {
-                Box(Modifier.fillMaxWidth().height(if (templateStyle.layout == InvoiceTemplateLayout.LEDGER) 6.dp else 12.dp).background(templateStyle.headerColor))
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(18.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("INVOICE", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = templateStyle.headerColor)
-                        Text("# ${invoice.invoiceNumber}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    logo(Modifier.widthIn(max = 88.dp).height(50.dp), Alignment.CenterEnd)
-                }
-            }
-        }
-        InvoiceTemplateLayout.TOTAL_HERO -> {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(templateStyle.headerColor, topShape)
-                    .padding(18.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("INVOICE", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = templateStyle.onHeaderColor)
-                    Text("# ${invoice.invoiceNumber}", fontSize = 12.sp, color = templateStyle.onHeaderColor.copy(alpha = 0.78f))
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text("TOTAL", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = templateStyle.onHeaderColor.copy(alpha = 0.72f))
-                    Text(
-                        formatMoney(invoice.totalMinor, invoice.currencySymbol, invoice.decimalPlaces, invoice.internationalNumbering),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = templateStyle.onHeaderColor,
-                        textAlign = TextAlign.End
-                    )
-                }
-            }
-        }
-        InvoiceTemplateLayout.BOXED_META -> {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(templateStyle.documentColor, topShape)
-                    .padding(18.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("INVOICE", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = templateStyle.headerColor)
-                    Text(invoice.organizationName.ifBlank { "Business" }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Column(
-                    modifier = Modifier
-                        .background(templateStyle.tableHeaderColor, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    horizontalAlignment = Alignment.End
-                ) {
-                    Text("# ${invoice.invoiceNumber}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = templateStyle.headerColor)
-                    Text(invoice.date, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-        InvoiceTemplateLayout.MINIMAL -> {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(templateStyle.documentColor, topShape)
-                    .padding(20.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-                    logo(Modifier.widthIn(max = 72.dp).height(44.dp), Alignment.CenterStart)
-                    Text("# ${invoice.invoiceNumber}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Spacer(Modifier.height(12.dp))
-                Text("Invoice", fontSize = 26.sp, fontWeight = FontWeight.Light, color = MaterialTheme.colorScheme.onSurface)
-                Box(Modifier.padding(top = 10.dp).fillMaxWidth().height(1.dp).background(templateStyle.headerColor.copy(alpha = 0.35f)))
-            }
-        }
-        InvoiceTemplateLayout.SPLIT_BAND -> {
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .background(templateStyle.headerColor, RoundedCornerShape(topStart = templateStyle.cardCornerRadius))
-                        .padding(18.dp)
-                ) {
-                    Column {
-                        Text("INVOICE", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = templateStyle.onHeaderColor)
-                        Text("# ${invoice.invoiceNumber}", fontSize = 12.sp, color = templateStyle.onHeaderColor.copy(alpha = 0.8f))
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .background(templateStyle.tableHeaderColor, RoundedCornerShape(topEnd = templateStyle.cardCornerRadius))
-                        .padding(18.dp),
-                    contentAlignment = Alignment.CenterEnd
-                ) {
-                    logo(Modifier.widthIn(max = 90.dp).height(50.dp), Alignment.CenterEnd)
-                }
-            }
-        }
-        InvoiceTemplateLayout.STUDIO -> {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(templateStyle.tableHeaderColor, topShape)
-                    .padding(18.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    logo(Modifier.widthIn(max = 82.dp).height(46.dp), Alignment.CenterStart)
-                    Surface(color = templateStyle.headerColor, shape = RoundedCornerShape(50)) {
-                        Text("# ${invoice.invoiceNumber}", modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), fontSize = 12.sp, color = templateStyle.onHeaderColor, fontWeight = FontWeight.Bold)
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Text("INVOICE", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = templateStyle.headerColor)
-            }
-        }
-        InvoiceTemplateLayout.CORPORATE -> {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(templateStyle.headerColor, topShape)
-            ) {
-                Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                        Text(invoice.organizationName.ifBlank { "Business" }, fontSize = 13.sp, color = templateStyle.onHeaderColor.copy(alpha = 0.76f), fontWeight = FontWeight.Bold)
-                        Text("INVOICE", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = templateStyle.onHeaderColor)
-                    }
-                    logo(Modifier.widthIn(max = 86.dp).height(48.dp), Alignment.CenterEnd)
-                }
-                Box(Modifier.fillMaxWidth().background(templateStyle.tableHeaderColor).padding(horizontal = 18.dp, vertical = 8.dp)) {
-                    Text("# ${invoice.invoiceNumber}  |  ${invoice.date}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-        InvoiceTemplateLayout.CLASSIC -> {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(templateStyle.headerColor, topShape)
-                    .padding(20.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("INVOICE", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = templateStyle.onHeaderColor, letterSpacing = 2.sp)
-                        Text("# ${invoice.invoiceNumber}", fontSize = 13.sp, color = templateStyle.onHeaderColor.copy(alpha = 0.8f))
-                    }
-                    logo(Modifier.widthIn(max = 92.dp).height(54.dp), Alignment.CenterEnd)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun invoicePreviewTemplateStyle(templateId: String): InvoicePreviewTemplateStyle {
-    val scheme = MaterialTheme.colorScheme
-    val normalizedTemplateId = when (templateId) {
-        "elegant_blue" -> "blue_split"
-        "royal_purple" -> "royal_plum"
-        else -> templateId
-    }
-    val catalogTemplate = invoiceTemplateCatalog().firstOrNull { it.id == normalizedTemplateId }
-    return if (catalogTemplate != null) {
-        InvoicePreviewTemplateStyle(
-            headerColor = catalogTemplate.headerColor,
-            onHeaderColor = catalogTemplate.onHeaderColor,
-            accentColor = catalogTemplate.accentColor,
-            documentColor = scheme.surface,
-            tableHeaderColor = catalogTemplate.tableHeaderColor,
-            cardCornerRadius = catalogTemplate.cardCornerRadius,
-            layout = catalogTemplate.layout
-        )
-    } else {
-        InvoicePreviewTemplateStyle(
-            headerColor = scheme.primary,
-            onHeaderColor = scheme.onPrimary,
-            accentColor = scheme.primary,
-            documentColor = scheme.surface,
-            tableHeaderColor = scheme.surfaceContainerLow,
-            cardCornerRadius = 20.dp,
-            layout = InvoiceTemplateLayout.CLASSIC
-        )
-    }
-}
-
-@Composable
-private fun OrganizationLogo(
-    uri: String,
-    modifier: Modifier = Modifier
-        .widthIn(max = 96.dp)
-        .height(64.dp),
-    contentAlignment: Alignment = Alignment.CenterStart
-) {
-    val platform = LocalPlatformActions.current
-    val bitmap = remember(uri) { platform.decodeLogo(uri) }
-
-    if (bitmap != null) {
-        Box(
-            modifier = modifier,
-            contentAlignment = contentAlignment
-        ) {
-            Image(
-                bitmap = bitmap,
-                contentDescription = "Organization logo",
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Fit
-            )
-        }
-    }
-}
-
-@Composable
-private fun DateBadge(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(10.dp))
-            .padding(10.dp)
-    ) {
-        Text(
-            text = label,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            letterSpacing = 0.5.sp
-        )
-        Text(
-            text = value,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-    }
-}
-
-@Composable
-fun InvoicePreviewRow(
-    description: String,
-    qty: Int,
-    unitPriceMinor: Long,
-    totalMinor: Long,
-    currencySymbol: String,
-    decimalPlaces: Int,
-    internationalNumbering: Boolean,
-    bgColor: Color = Color.Transparent
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(bgColor, RoundedCornerShape(6.dp))
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Text(
-            text = description,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis
-        )
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            ItemAmountCell(
-                label = "Qty",
-                value = qty.toString(),
-                modifier = Modifier.weight(0.7f),
-                textAlign = TextAlign.Start
-            )
-            ItemAmountCell(
-                label = "Price",
-                value = formatMoney(unitPriceMinor, currencySymbol, decimalPlaces, internationalNumbering),
-                modifier = Modifier.weight(1.45f),
-                textAlign = TextAlign.End
-            )
-            ItemAmountCell(
-                label = "Total",
-                value = formatMoney(totalMinor, currencySymbol, decimalPlaces, internationalNumbering),
-                modifier = Modifier.weight(1.45f),
-                textAlign = TextAlign.End,
-                emphasize = true
-            )
-        }
-    }
-}
-
-@Composable
-private fun ItemAmountCell(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    textAlign: TextAlign = TextAlign.Start,
-    emphasize: Boolean = false
-) {
-    Column(
-        modifier = modifier,
-        horizontalAlignment = when (textAlign) {
-            TextAlign.End -> Alignment.End
-            TextAlign.Center -> Alignment.CenterHorizontally
-            else -> Alignment.Start
-        },
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(
-            text = label,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = value,
-            fontSize = if (emphasize) 13.sp else 12.sp,
-            fontWeight = if (emphasize) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (emphasize) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = textAlign,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun PreviewDetail(value: String, prefix: String = "", alignEnd: Boolean = false) {
-    if (value.isBlank()) return
-    Text(
-        text = prefix + value,
-        fontSize = 11.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = if (alignEnd) TextAlign.End else TextAlign.Start
-    )
-}
-
-@Composable
-private fun PreviewTextBlock(label: String, value: String, valueFontSizeSp: Int = 12) {
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, fontSize = valueFontSizeSp.sp)
-    }
-}
-
-@Composable
-private fun TotalRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(text = label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(text = value, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-fun PreviewActionButton(
-    icon: ImageVector,
-    label: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    FilledTonalButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.height(48.dp),
-        shape = RoundedCornerShape(14.dp),
-        contentPadding = PaddingValues(horizontal = 12.dp),
-        colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.primary
-        )
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = label,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold
-        )
     }
 }

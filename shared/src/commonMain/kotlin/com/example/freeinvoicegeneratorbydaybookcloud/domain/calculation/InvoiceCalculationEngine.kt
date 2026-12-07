@@ -20,7 +20,7 @@ object InvoiceCalculationEngine {
         return InvoiceCalculation(calculated, subtotal, discount, tax, roundOffMinor, subtotal - discount + tax + roundOffMinor)
     }
 
-    private fun calculateItem(invoiceType: InvoiceType, taxOption: TaxOption, item: InvoiceItem): InvoiceItem {
+    internal fun calculateItem(invoiceType: InvoiceType, taxOption: TaxOption, item: InvoiceItem): InvoiceItem {
         val subtotal = multiply(item.unitPriceMinor, item.quantity)
         if (invoiceType == InvoiceType.SIMPLE) return item.copy(
             lineSubtotalMinor = subtotal, discountPercent = 0.0, discountMinor = 0L, taxableAmountMinor = subtotal,

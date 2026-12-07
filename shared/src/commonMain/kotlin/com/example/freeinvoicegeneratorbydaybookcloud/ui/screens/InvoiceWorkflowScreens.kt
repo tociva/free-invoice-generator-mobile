@@ -18,7 +18,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Business
-import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Search
@@ -27,6 +26,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -36,13 +36,13 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.freeinvoicegeneratorbydaybookcloud.data.preferences.majorCurrencies
+import com.example.freeinvoicegeneratorbydaybookcloud.data.template.BundledInvoiceTemplate
 import com.example.freeinvoicegeneratorbydaybookcloud.domain.model.*
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.components.*
 import com.example.freeinvoicegeneratorbydaybookcloud.platform.LocalPlatformActions
 import com.example.freeinvoicegeneratorbydaybookcloud.platform.rememberImagePicker
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.CreateInvoiceViewModel
-import com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.formatInputDate
-import com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.parseDate
+import com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.parseInputLocalDate
 import com.example.freeinvoicegeneratorbydaybookcloud.util.toMinor
 private val simpleSteps = listOf("Details", "Items", "Additional", "Review", "Template")
 private val advancedSteps = listOf("Business", "Customer", "Details", "Items", "Payment", "Review", "Template")
@@ -96,14 +96,14 @@ private fun InvoiceTypeCard(icon: ImageVector, title: String, description: Strin
 @Composable
 fun SimpleAdditionalScreen(viewModel: CreateInvoiceViewModel, onBack: () -> Unit, onNext: () -> Unit) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var notes by remember(state.additionalNotes) { mutableStateOf(state.additionalNotes) }
-    var terms by remember(state.termsAndConditions) { mutableStateOf(state.termsAndConditions) }
+    val notes = state.additionalNotes
+    val terms = state.termsAndConditions
     WorkflowScaffold("Additional", 3, simpleSteps, onBack, "Review", {
-        viewModel.updateAdditional(notes, terms); viewModel.setStep(4); onNext()
+        viewModel.setStep(4); onNext()
     }) {
         FormCard("ADDITIONAL") {
-            DaybookTextField(notes, { notes = it }, "Notes", minLines = 3)
-            DaybookTextField(terms, { terms = it }, "Terms and Conditions", minLines = 3)
+            DaybookTextField(notes, { viewModel.updateDraft { copy(additionalNotes = it) } }, "Notes", minLines = 3)
+            DaybookTextField(terms, { viewModel.updateDraft { copy(termsAndConditions = it) } }, "Terms and Conditions", minLines = 3)
         }
     }
 }
@@ -111,35 +111,38 @@ fun SimpleAdditionalScreen(viewModel: CreateInvoiceViewModel, onBack: () -> Unit
 @Composable
 fun AdvancedOrganizationScreen(viewModel: CreateInvoiceViewModel, onBack: () -> Unit, onNext: () -> Unit) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var name by remember(state.organizationName) { mutableStateOf(state.organizationName) }
-    var address by remember(state.organizationAddress) { mutableStateOf(state.organizationAddress) }
-    var country by remember(state.organizationCountry) { mutableStateOf(state.organizationCountry) }
-    var email by remember(state.organizationEmail) { mutableStateOf(state.organizationEmail) }
-    var mobile by remember(state.organizationMobile) { mutableStateOf(state.organizationMobile) }
-    var gstin by remember(state.organizationGstin) { mutableStateOf(state.organizationGstin) }
-    var authority by remember(state.authorityName) { mutableStateOf(state.authorityName) }
-    var designation by remember(state.authorityDesignation) { mutableStateOf(state.authorityDesignation) }
-    var logo by remember(state.organizationLogoPath) { mutableStateOf(state.organizationLogoPath) }
-    var phoneCountryCode by remember(state.organizationMobile) { mutableStateOf(countryForValue(state.organizationMobile).dialCode) }
+    val name = state.organizationName
+    val address = state.organizationAddress
+    val country = state.organizationCountry
+    val email = state.organizationEmail
+    val mobile = state.organizationMobile
+    val gstin = state.organizationGstin
+    val authority = state.authorityName
+    val designation = state.authorityDesignation
+    val logo = state.organizationLogoPath
+    var phoneCountryCode by remember { mutableStateOf(countryForValue(state.organizationMobile).dialCode) }
     val platform = LocalPlatformActions.current
     val logoPicker = rememberImagePicker { picked ->
         if (picked != null) {
-            logo = picked
-            platform.showToast("Logo uploaded successfully")
+            viewModel.updateDraft { copy(organizationLogoPath = picked) }
         }
     }
-    val validEmail = isValidEmail(email)
-    val validMobile = isValidMobile(mobile)
+    val validation = rememberInvoiceFormValidation()
+    val nameError = required(name, "Enter your business name.")
+    val addressError = required(address, "Enter your business address.")
+    val emailError = "Enter a valid email address.".takeUnless { isValidEmail(email) }
+    val mobileError = "Enter a valid mobile number.".takeUnless { isValidMobile(mobile) }
     WorkflowScaffold("Organization", 1, advancedSteps, onBack, "Customer", {
-        viewModel.updateAdvancedOrganization(name, address, country, email, mobile, gstin, authority, designation, logo)
-        viewModel.setStep(2); onNext()
-    }, nextEnabled = name.isNotBlank() && address.isNotBlank() && validEmail && validMobile) {
+        validation.submit("name" to nameError, "address" to addressError, "email" to emailError, "mobile" to mobileError) {
+            viewModel.setStep(2)
+            onNext()
+        }
+    }) {
         FormCard("YOUR BUSINESS") {
-            DaybookTextField(name, { name = it }, "Business Name", singleLine = true, placeholder = "Enter business name")
-            DaybookTextField(address, { address = it }, "Address", minLines = 2, placeholder = "Enter business address")
-            SimpleChoiceMenu("Country", country.ifBlank { "Select country" }, invoiceCountries.map { it.name }) { country = it }
-            DaybookTextField(email, { email = it.trim() }, "Email", singleLine = true, placeholder = "name@example.com")
-            if (!validEmail) FieldError("Enter a valid email address.")
+            DaybookTextField(name, { viewModel.updateDraft { copy(organizationName = it) } }, "Business Name", modifier = validation.target("name"), required = true, error = validation.error(nameError), singleLine = true, placeholder = "Enter business name")
+            DaybookTextField(address, { viewModel.updateDraft { copy(organizationAddress = it) } }, "Address", modifier = validation.target("address"), required = true, error = validation.error(addressError), minLines = 2, placeholder = "Enter business address")
+            SimpleChoiceMenu("Country", country.ifBlank { "Select country" }, invoiceCountries.map { it.name }) { viewModel.updateDraft { copy(organizationCountry = it) } }
+            DaybookTextField(email, { viewModel.updateDraft { copy(organizationEmail = it.trim()) } }, "Email (optional)", modifier = validation.target("email"), error = validation.error(emailError), keyboardType = KeyboardType.Email, singleLine = true, placeholder = "name@example.com")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SimpleChoiceMenu(
                     label = "Code",
@@ -147,22 +150,23 @@ fun AdvancedOrganizationScreen(viewModel: CreateInvoiceViewModel, onBack: () -> 
                     options = invoiceCountries.map { it.dialCode }.distinct(),
                     modifier = Modifier.width(112.dp)
                 ) { selected ->
-                    mobile = combineMobile(selected, mobileNumberPart(mobile, phoneCountryCode))
+                    viewModel.updateDraft { copy(organizationMobile = combineMobile(selected, mobileNumberPart(mobile, phoneCountryCode))) }
                     phoneCountryCode = selected
                 }
                 DaybookTextField(
                     value = mobileNumberPart(mobile, phoneCountryCode),
-                    onValueChange = { mobile = combineMobile(phoneCountryCode, it) },
-                    label = "Mobile",
+                    onValueChange = { viewModel.updateDraft { copy(organizationMobile = combineMobile(phoneCountryCode, it)) } },
+                    label = "Mobile (optional)",
+                    error = validation.error(mobileError),
+                    keyboardType = KeyboardType.Phone,
                     singleLine = true,
                     placeholder = "9876543210",
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).then(validation.target("mobile"))
                 )
             }
-            if (!validMobile) FieldError("Enter a valid mobile number.")
-            DaybookTextField(gstin, { gstin = it.uppercase() }, "GSTIN", singleLine = true)
-            DaybookTextField(authority, { authority = it }, "Authority Name", singleLine = true)
-            DaybookTextField(designation, { designation = it }, "Authority Designation", singleLine = true)
+            DaybookTextField(gstin, { viewModel.updateDraft { copy(organizationGstin = it.uppercase()) } }, "GSTIN", singleLine = true)
+            DaybookTextField(authority, { viewModel.updateDraft { copy(authorityName = it) } }, "Authority Name", singleLine = true)
+            DaybookTextField(designation, { viewModel.updateDraft { copy(authorityDesignation = it) } }, "Authority Designation", singleLine = true)
             OutlinedButton(onClick = logoPicker, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.Business, null); Spacer(Modifier.width(8.dp))
                 Text(if (logo == null) "Choose Logo" else "Change Logo")
@@ -170,7 +174,7 @@ fun AdvancedOrganizationScreen(viewModel: CreateInvoiceViewModel, onBack: () -> 
             if (logo != null) {
                 TextButton(
                     onClick = {
-                        logo = null
+                        viewModel.updateDraft { copy(organizationLogoPath = null) }
                         platform.showToast("Logo removed")
                     },
                     modifier = Modifier.fillMaxWidth()
@@ -186,22 +190,28 @@ fun AdvancedOrganizationScreen(viewModel: CreateInvoiceViewModel, onBack: () -> 
 @Composable
 fun AdvancedCustomerScreen(viewModel: CreateInvoiceViewModel, onBack: () -> Unit, onNext: () -> Unit) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var name by remember(state.customerName) { mutableStateOf(state.customerName) }
-    var address by remember(state.customerAddress) { mutableStateOf(state.customerAddress) }
-    var country by remember(state.customerCountry) { mutableStateOf(state.customerCountry) }
-    var mobile by remember(state.customerMobile) { mutableStateOf(state.customerMobile) }
-    var email by remember(state.customerEmail) { mutableStateOf(state.customerEmail) }
-    var gstin by remember(state.customerGstin) { mutableStateOf(state.customerGstin) }
-    var phoneCountryCode by remember(state.customerMobile) { mutableStateOf(countryForValue(state.customerMobile).dialCode) }
-    val validEmail = isValidEmail(email)
-    val validMobile = isValidMobile(mobile)
+    val name = state.customerName
+    val address = state.customerAddress
+    val country = state.customerCountry
+    val mobile = state.customerMobile
+    val email = state.customerEmail
+    val gstin = state.customerGstin
+    var phoneCountryCode by remember { mutableStateOf(countryForValue(state.customerMobile).dialCode) }
+    val validation = rememberInvoiceFormValidation()
+    val nameError = required(name, "Enter the customer name.")
+    val addressError = required(address, "Enter the customer address.")
+    val emailError = "Enter a valid email address.".takeUnless { isValidEmail(email) }
+    val mobileError = "Enter a valid mobile number.".takeUnless { isValidMobile(mobile) }
     WorkflowScaffold("Customer", 2, advancedSteps, onBack, "Invoice Details", {
-        viewModel.updateAdvancedCustomer(name, address, country, mobile, email, gstin); viewModel.setStep(3); onNext()
-    }, nextEnabled = name.isNotBlank() && address.isNotBlank() && validEmail && validMobile) {
+        validation.submit("name" to nameError, "address" to addressError, "mobile" to mobileError, "email" to emailError) {
+            viewModel.setStep(3)
+            onNext()
+        }
+    }) {
         FormCard("BILL TO") {
-            DaybookTextField(name, { name = it }, "Customer Name", singleLine = true)
-            DaybookTextField(address, { address = it }, "Address", minLines = 2)
-            SimpleChoiceMenu("Country", country.ifBlank { "Select country" }, invoiceCountries.map { it.name }) { country = it }
+            DaybookTextField(name, { viewModel.updateDraft { copy(customerName = it) } }, "Customer Name", modifier = validation.target("name"), required = true, error = validation.error(nameError), singleLine = true)
+            DaybookTextField(address, { viewModel.updateDraft { copy(customerAddress = it) } }, "Address", modifier = validation.target("address"), required = true, error = validation.error(addressError), minLines = 2)
+            SimpleChoiceMenu("Country", country.ifBlank { "Select country" }, invoiceCountries.map { it.name }) { viewModel.updateDraft { copy(customerCountry = it) } }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SimpleChoiceMenu(
                     label = "Code",
@@ -209,22 +219,22 @@ fun AdvancedCustomerScreen(viewModel: CreateInvoiceViewModel, onBack: () -> Unit
                     options = invoiceCountries.map { it.dialCode }.distinct(),
                     modifier = Modifier.width(112.dp)
                 ) { selected ->
-                    mobile = combineMobile(selected, mobileNumberPart(mobile, phoneCountryCode))
+                    viewModel.updateDraft { copy(customerMobile = combineMobile(selected, mobileNumberPart(mobile, phoneCountryCode))) }
                     phoneCountryCode = selected
                 }
                 DaybookTextField(
                     value = mobileNumberPart(mobile, phoneCountryCode),
-                    onValueChange = { mobile = combineMobile(phoneCountryCode, it) },
-                    label = "Mobile",
+                    onValueChange = { viewModel.updateDraft { copy(customerMobile = combineMobile(phoneCountryCode, it)) } },
+                    label = "Mobile (optional)",
+                    error = validation.error(mobileError),
+                    keyboardType = KeyboardType.Phone,
                     singleLine = true,
                     placeholder = "9876543210",
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).then(validation.target("mobile"))
                 )
             }
-            if (!validMobile) FieldError("Enter a valid mobile number.")
-            DaybookTextField(email, { email = it.trim() }, "Email", singleLine = true, placeholder = "name@example.com")
-            if (!validEmail) FieldError("Enter a valid email address.")
-            DaybookTextField(gstin, { gstin = it.uppercase() }, "GSTIN", singleLine = true)
+            DaybookTextField(email, { viewModel.updateDraft { copy(customerEmail = it.trim()) } }, "Email (optional)", modifier = validation.target("email"), error = validation.error(emailError), keyboardType = KeyboardType.Email, singleLine = true, placeholder = "name@example.com")
+            DaybookTextField(gstin, { viewModel.updateDraft { copy(customerGstin = it.uppercase()) } }, "GSTIN", singleLine = true)
         }
     }
 }
@@ -232,43 +242,55 @@ fun AdvancedCustomerScreen(viewModel: CreateInvoiceViewModel, onBack: () -> Unit
 @Composable
 fun AdvancedDetailsScreen(viewModel: CreateInvoiceViewModel, onBack: () -> Unit, onNext: () -> Unit) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var number by remember(state.invoiceNumber) { mutableStateOf(state.invoiceNumber) }
-    var invoiceDate by remember(state.invoiceDate) { mutableStateOf(state.invoiceDate) }
-    var dueDate by remember(state.dueDate) { mutableStateOf(state.dueDate) }
-    var currencyCode by remember(state.currencyCode) { mutableStateOf(state.currencyCode) }
-    var decimals by remember(state.decimalPlaces) { mutableIntStateOf(state.decimalPlaces) }
-    var deliveryState by remember(state.deliveryState) { mutableStateOf(state.deliveryState) }
-    var taxOption by remember(state.taxOption) { mutableStateOf(state.taxOption) }
-    var dateFormat by remember(state.dateFormat) { mutableStateOf(state.dateFormat) }
-    var showDescription by remember(state.showItemDescription) { mutableStateOf(state.showItemDescription) }
-    var showDiscount by remember(state.showItemDiscount) { mutableStateOf(state.showItemDiscount) }
+    val number = state.invoiceNumber
+    val invoiceDate = state.invoiceDate
+    val dueDate = state.dueDate
+    val currencyCode = state.currencyCode
+    val decimals = state.decimalPlaces
+    val deliveryState = state.deliveryState
+    val taxOption = state.taxOption
+    val dateFormat = state.dateFormat
+    val showDescription = state.showItemDescription
+    val showDiscount = state.showItemDiscount
     var showInvoicePicker by remember { mutableStateOf(false) }
     var showDuePicker by remember { mutableStateOf(false) }
     val currency = majorCurrencies.firstOrNull { it.code == currencyCode } ?: majorCurrencies.first()
-    if (showInvoicePicker) WorkflowDatePicker(invoiceDate, { showInvoicePicker = false }) { invoiceDate = it; showInvoicePicker = false }
-    if (showDuePicker) WorkflowDatePicker(dueDate, { showDuePicker = false }) { dueDate = it; showDuePicker = false }
+    if (showInvoicePicker) InvoiceDatePickerDialog(invoiceDate, { showInvoicePicker = false }) {
+        viewModel.updateDraft { copy(invoiceDate = it) }
+        showInvoicePicker = false
+    }
+    if (showDuePicker) InvoiceDatePickerDialog(dueDate, { showDuePicker = false }) {
+        viewModel.updateDraft { copy(dueDate = it) }
+        showDuePicker = false
+    }
+    val validation = rememberInvoiceFormValidation()
+    val numberError = required(number, "Enter an invoice number.")
+    val invoiceDateError = "Choose an invoice date.".takeIf { parseInputLocalDate(invoiceDate) == null }
+    val paymentDateError = dueDateError(invoiceDate, dueDate)
     WorkflowScaffold("Invoice Details", 3, advancedSteps, onBack, "Items", {
-        viewModel.updateConfiguration(number, invoiceDate, dueDate, currency.code, currency.symbol, decimals,
-            deliveryState, taxOption, dateFormat, showDescription, showDiscount)
-        viewModel.setStep(4); onNext()
-    }, nextEnabled = number.isNotBlank()) {
+        validation.submit("number" to numberError, "issueDate" to invoiceDateError, "dueDate" to paymentDateError) {
+            viewModel.setStep(4)
+            onNext()
+        }
+    }) {
         FormCard("INVOICE") {
-            DaybookTextField(number, { number = it }, "Invoice Number", singleLine = true)
-            WorkflowDateField(invoiceDate, "Invoice Date") { showInvoicePicker = true }
-            WorkflowDateField(dueDate, "Due Date") { showDuePicker = true }
+            DaybookTextField(number, { viewModel.updateDraft { copy(invoiceNumber = it) } }, "Invoice Number", modifier = validation.target("number"), required = true, error = validation.error(numberError), singleLine = true)
+            DatePickerField(invoiceDate, "Invoice Date", validation.target("issueDate", focus = false), validation.error(invoiceDateError)) { showInvoicePicker = true }
+            DatePickerField(dueDate, "Due Date", validation.target("dueDate", focus = false), validation.error(paymentDateError)) { showDuePicker = true }
             ChoiceMenu("Currency", currency.displayName, majorCurrencies.map { it.displayName }) { selected ->
-                currencyCode = majorCurrencies.first { it.displayName == selected }.code
+                val selectedCurrency = majorCurrencies.first { it.displayName == selected }
+                viewModel.updateDraft { copy(currencyCode = selectedCurrency.code, currencySymbol = selectedCurrency.symbol) }
             }
-            ChoiceMenu("Decimal Places", decimals.toString(), (0..3).map(Int::toString)) { decimals = it.toInt() }
-            DaybookTextField(deliveryState, { deliveryState = it }, "Delivery State", singleLine = true)
+            ChoiceMenu("Decimal Places", decimals.toString(), (0..3).map(Int::toString)) { viewModel.updateDraft { copy(decimalPlaces = it.toInt()) } }
+            DaybookTextField(deliveryState, { viewModel.updateDraft { copy(deliveryState = it) } }, "Delivery State", singleLine = true)
             ChoiceMenu("Tax Option", taxOption.label(), TaxOption.entries.map { it.label() }) { label ->
-                taxOption = TaxOption.entries.first { it.label() == label }
+                viewModel.updateDraft { copy(taxOption = TaxOption.entries.first { it.label() == label }) }
             }
             ChoiceMenu("Date Format", dateFormat.label, DateFormatOption.entries.map { it.label }) { label ->
-                dateFormat = DateFormatOption.entries.first { it.label == label }
+                viewModel.updateDraft { copy(dateFormat = DateFormatOption.entries.first { it.label == label }) }
             }
-            BooleanSettingRow("Show item descriptions", showDescription) { showDescription = it }
-            BooleanSettingRow("Show item discounts", showDiscount) { showDiscount = it }
+            BooleanSettingRow("Show item descriptions", showDescription) { viewModel.updateDraft { copy(showItemDescription = it) } }
+            BooleanSettingRow("Show item discounts", showDiscount) { viewModel.updateDraft { copy(showItemDiscount = it) } }
         }
     }
 }
@@ -276,29 +298,36 @@ fun AdvancedDetailsScreen(viewModel: CreateInvoiceViewModel, onBack: () -> Unit,
 @Composable
 fun AdvancedPaymentScreen(viewModel: CreateInvoiceViewModel, onBack: () -> Unit, onNext: () -> Unit) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var method by remember(state.paymentMethod) { mutableStateOf(state.paymentMethod) }
-    var account by remember(state.accountNumber) { mutableStateOf(state.accountNumber) }
-    var owner by remember(state.accountOwnerName) { mutableStateOf(state.accountOwnerName) }
-    var bank by remember(state.bankName) { mutableStateOf(state.bankName) }
-    var upi by remember(state.upiId) { mutableStateOf(state.upiId) }
-    var notes by remember(state.additionalNotes) { mutableStateOf(state.additionalNotes) }
-    var terms by remember(state.termsAndConditions) { mutableStateOf(state.termsAndConditions) }
+    val method = state.paymentMethod
+    val account = state.accountNumber
+    val owner = state.accountOwnerName
+    val bank = state.bankName
+    val upi = state.upiId
+    val notes = state.additionalNotes
+    val terms = state.termsAndConditions
+    val validation = rememberInvoiceFormValidation()
+    val accountError = if (method == PaymentMethod.BANK) required(account, "Enter the account number.") else null
+    val ownerError = if (method == PaymentMethod.BANK) required(owner, "Enter the account holder’s name.") else null
+    val bankError = if (method == PaymentMethod.BANK) required(bank, "Enter the bank name.") else null
+    val upiError = if (method == PaymentMethod.UPI) required(upi, "Enter the UPI ID.") else null
     WorkflowScaffold("Payment & Additional", 5, advancedSteps, onBack, "Review", {
-        viewModel.updatePaymentAndAdditional(method, account, owner, bank, upi, notes, terms)
-        viewModel.setStep(6); onNext()
+        validation.submit("account" to accountError, "owner" to ownerError, "bank" to bankError, "upi" to upiError) {
+            viewModel.setStep(6)
+            onNext()
+        }
     }) {
         FormCard("PAYMENT") {
-            ChoiceMenu("Payment Method", method.name, PaymentMethod.entries.map { it.name }) { method = PaymentMethod.valueOf(it) }
+            ChoiceMenu("Payment Method", method.name, PaymentMethod.entries.map { it.name }) { viewModel.updateDraft { copy(paymentMethod = PaymentMethod.valueOf(it)) } }
             if (method == PaymentMethod.BANK) {
-                DaybookTextField(account, { account = it }, "Account Number", singleLine = true)
-                DaybookTextField(owner, { owner = it }, "Account Owner Name", singleLine = true)
-                DaybookTextField(bank, { bank = it }, "Bank Name", singleLine = true)
+                DaybookTextField(account, { viewModel.updateDraft { copy(accountNumber = it) } }, "Account Number", modifier = validation.target("account"), required = true, error = validation.error(accountError), singleLine = true)
+                DaybookTextField(owner, { viewModel.updateDraft { copy(accountOwnerName = it) } }, "Account Owner Name", modifier = validation.target("owner"), required = true, error = validation.error(ownerError), singleLine = true)
+                DaybookTextField(bank, { viewModel.updateDraft { copy(bankName = it) } }, "Bank Name", modifier = validation.target("bank"), required = true, error = validation.error(bankError), singleLine = true)
             }
-            if (method == PaymentMethod.UPI) DaybookTextField(upi, { upi = it }, "UPI ID", singleLine = true)
+            if (method == PaymentMethod.UPI) DaybookTextField(upi, { viewModel.updateDraft { copy(upiId = it) } }, "UPI ID", modifier = validation.target("upi"), required = true, error = validation.error(upiError), singleLine = true)
         }
         FormCard("ADDITIONAL") {
-            DaybookTextField(notes, { notes = it }, "Notes", minLines = 3)
-            DaybookTextField(terms, { terms = it }, "Terms and Conditions", minLines = 3)
+            DaybookTextField(notes, { viewModel.updateDraft { copy(additionalNotes = it) } }, "Notes", minLines = 3)
+            DaybookTextField(terms, { viewModel.updateDraft { copy(termsAndConditions = it) } }, "Terms and Conditions", minLines = 3)
         }
     }
 }
@@ -310,10 +339,9 @@ fun CreateInvoiceTemplateStepScreen(
     onFinish: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val selectedTemplateId by viewModel.selectedTemplateId.collectAsStateWithLifecycle()
+    val selected by viewModel.draftTemplateId.collectAsStateWithLifecycle()
     val remoteTemplates by viewModel.remoteTemplates.collectAsStateWithLifecycle()
     val advanced = state.invoiceType == InvoiceType.ADVANCED
-    var selected by remember(selectedTemplateId) { mutableStateOf(selectedTemplateId) }
     var templateSearchQuery by remember { mutableStateOf("") }
     val templates = invoiceTemplateCatalog(remoteTemplates)
     val filteredTemplates = remember(templateSearchQuery, templates) {
@@ -325,6 +353,8 @@ fun CreateInvoiceTemplateStepScreen(
     val pageLoading by viewModel.templatePageLoading.collectAsStateWithLifecycle()
     val pageError by viewModel.templatePageError.collectAsStateWithLifecycle()
     val catalogLoaded by viewModel.templateCatalogLoaded.collectAsStateWithLifecycle()
+    val catalogUnavailable by viewModel.templateCatalogUnavailable.collectAsStateWithLifecycle()
+    val selectedAvailable = templates.any { it.id == selected }
     var displayMode by rememberSaveable { mutableStateOf(TemplateDisplayMode.LIST) }
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
@@ -370,9 +400,9 @@ fun CreateInvoiceTemplateStepScreen(
         steps = if (advanced) advancedSteps else simpleSteps,
         onBack = onBack,
         nextLabel = "Create Invoice",
+        nextEnabled = selectedAvailable,
         scrollable = false,
         onNext = {
-            viewModel.selectInvoiceTemplate(selected)
             onFinish()
         }
     ) {
@@ -400,9 +430,15 @@ fun CreateInvoiceTemplateStepScreen(
                 TemplateDisplayToggle(displayMode) { displayMode = it }
             }
             if (!catalogLoaded) {
-                CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
-                Text("Loading template catalog…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else if (filteredTemplates.isEmpty()) {
+                TemplateCatalogStatus(catalogUnavailable, viewModel::retryTemplateCatalog)
+            }
+            if (!selectedAvailable) {
+                TextButton(onClick = {
+                    viewModel.selectDraftTemplate(BundledInvoiceTemplate.ID)
+                    templateSearchQuery = ""
+                }) { Text("Use Modern Teal offline") }
+            }
+            if (filteredTemplates.isEmpty()) {
                 Text(
                     text = "No templates found.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -426,8 +462,8 @@ fun CreateInvoiceTemplateStepScreen(
                                 TemplateGridCard(
                                     template = template,
                                     selected = selected == template.id,
-                                    enabled = !pageLoading,
-                                    onClick = { selected = template.id }
+                                    enabled = !pageLoading || template.id == BundledInvoiceTemplate.ID,
+                                    onClick = { viewModel.selectDraftTemplate(template.id) }
                                 )
                             }
                             if (pageLoading && visibleTemplates.size < filteredTemplates.size) {
@@ -445,7 +481,9 @@ fun CreateInvoiceTemplateStepScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(visibleTemplates, key = { it.id }) { template ->
-                                WorkflowTemplateCard(template, selected, pageLoading) { selected = template.id }
+                                WorkflowTemplateCard(template, selected, pageLoading && template.id != BundledInvoiceTemplate.ID) {
+                                    viewModel.selectDraftTemplate(template.id)
+                                }
                             }
                             if (pageLoading && visibleTemplates.size < filteredTemplates.size) {
                                 item {
@@ -475,7 +513,7 @@ fun CreateInvoiceTemplateStepScreen(
 @Composable
 private fun WorkflowScaffold(
     title: String, step: Int, steps: List<String>, onBack: () -> Unit, nextLabel: String,
-    onNext: () -> Unit, nextEnabled: Boolean = true, scrollable: Boolean = true,
+    onNext: () -> Unit, scrollable: Boolean = true, nextEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Scaffold(
@@ -487,7 +525,7 @@ private fun WorkflowScaffold(
             }
         } }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(padding).then(if (scrollable) Modifier.imePadding() else Modifier)) {
             InvoiceStepIndicator(step, steps)
             Column(Modifier.fillMaxWidth().weight(1f)
                 .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
@@ -549,34 +587,10 @@ private fun ChoiceMenu(label: String, value: String, options: List<String>, onSe
     }
 }
 
-@Composable
-private fun WorkflowDateField(value: String, label: String, onClick: () -> Unit) {
-    Box {
-        OutlinedTextField(value, {}, readOnly = true, label = { Text(label) },
-            trailingIcon = { Icon(Icons.Default.CalendarMonth, "Choose $label") }, modifier = Modifier.fillMaxWidth())
-        Box(Modifier.matchParentSize().clickable(onClick = onClick))
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun WorkflowDatePicker(initial: String, onDismiss: () -> Unit, onSelect: (String) -> Unit) {
-    val millis = parseDate(initial)
-    val state = rememberDatePickerState(initialSelectedDateMillis = millis)
-    DatePickerDialog(onDismiss, confirmButton = { TextButton({ state.selectedDateMillis?.let {
-        onSelect(formatInputDate(it))
-    } }) { Text("OK") } }, dismissButton = { TextButton(onDismiss) { Text("Cancel") } }) { DatePicker(state) }
-}
-
 private fun TaxOption.label() = when (this) {
     TaxOption.CGST_SGST -> "CGST & SGST"
     TaxOption.IGST -> "IGST"
     TaxOption.NON_TAXABLE -> "Non Taxable"
-}
-
-@Composable
-private fun FieldError(message: String) {
-    Text(message, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
 }
 
 @Composable

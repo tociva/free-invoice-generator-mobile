@@ -14,6 +14,8 @@ import androidx.compose.material.icons.filled.Business
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -25,10 +27,10 @@ import com.example.freeinvoicegeneratorbydaybookcloud.ui.components.*
 import com.example.freeinvoicegeneratorbydaybookcloud.platform.LocalPlatformActions
 import com.example.freeinvoicegeneratorbydaybookcloud.platform.rememberImagePicker
 import com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.CreateInvoiceViewModel
-import com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.formatInputDate
-import com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.parseDate
+import com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.formattedInputDate
+import com.example.freeinvoicegeneratorbydaybookcloud.ui.viewmodel.parseInputLocalDate
 import kotlinx.datetime.Instant
-import kotlinx.datetime.LocalDate
+import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 
@@ -40,46 +42,29 @@ fun CreateInvoiceDetailsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    var organizationName by remember { mutableStateOf(uiState.organizationName) }
-    var organizationAddress by remember { mutableStateOf(uiState.organizationAddress) }
-    var invoiceNumber by remember { mutableStateOf(uiState.invoiceNumber) }
-    var invoiceDate by remember { mutableStateOf(uiState.invoiceDate) }
-    var dueDate by remember { mutableStateOf(uiState.dueDate) }
-    var customerName by remember { mutableStateOf(uiState.customerName) }
-    var customerAddress by remember { mutableStateOf(uiState.customerAddress) }
-    var logoPath by remember(uiState.organizationLogoPath) { mutableStateOf(uiState.organizationLogoPath) }
-    var currencyCode by remember(uiState.currencyCode) { mutableStateOf(uiState.currencyCode) }
-    var dateFormat by remember(uiState.dateFormat) { mutableStateOf(uiState.dateFormat) }
-    val selectedCurrency = majorCurrencies.firstOrNull { it.code == currencyCode } ?: majorCurrencies.first()
+    val selectedCurrency = majorCurrencies.firstOrNull { it.code == uiState.currencyCode } ?: majorCurrencies.first()
+    val validation = rememberInvoiceFormValidation()
+    val organizationNameError = required(uiState.organizationName, "Enter your business name.")
+    val organizationAddressError = required(uiState.organizationAddress, "Enter your business address.")
+    val customerNameError = required(uiState.customerName, "Enter the customer name.")
+    val customerAddressError = required(uiState.customerAddress, "Enter the customer address.")
+    val invoiceNumberError = required(uiState.invoiceNumber, "Enter an invoice number.")
+    val issueDateError = "Choose an invoice date.".takeIf { parseInputLocalDate(uiState.invoiceDate) == null }
+    val paymentDateError = dueDateError(uiState.invoiceDate, uiState.dueDate)
+
     val platform = LocalPlatformActions.current
     val logoPicker = rememberImagePicker { picked ->
-        if (picked != null) {
-            logoPath = picked
-            platform.showToast("Logo uploaded successfully")
-        }
+        if (picked != null) viewModel.updateDraft { copy(organizationLogoPath = picked) }
     }
     var showInvoiceDatePicker by remember { mutableStateOf(false) }
     var showDueDatePicker by remember { mutableStateOf(false) }
 
-    val parsedInvoiceDate = parseDisplayDate(invoiceDate)
-    val parsedDueDate = parseDisplayDate(dueDate)
-    val datesValid = parsedInvoiceDate != null && parsedDueDate != null && parsedDueDate >= parsedInvoiceDate
-
-    val canProceed = organizationName.isNotBlank()
-        && organizationAddress.isNotBlank()
-        && customerName.isNotBlank()
-        && customerAddress.isNotBlank()
-        && invoiceNumber.isNotBlank()
-        && invoiceDate.isNotBlank()
-        && dueDate.isNotBlank()
-        && datesValid
-
     if (showInvoiceDatePicker) {
         InvoiceDatePickerDialog(
-            initialDate = invoiceDate,
+            initialDate = uiState.invoiceDate,
             onDismiss = { showInvoiceDatePicker = false },
             onDateSelected = {
-                invoiceDate = it
+                viewModel.updateDraft { copy(invoiceDate = it) }
                 showInvoiceDatePicker = false
             }
         )
@@ -87,10 +72,10 @@ fun CreateInvoiceDetailsScreen(
 
     if (showDueDatePicker) {
         InvoiceDatePickerDialog(
-            initialDate = dueDate,
+            initialDate = uiState.dueDate,
             onDismiss = { showDueDatePicker = false },
             onDateSelected = {
-                dueDate = it
+                viewModel.updateDraft { copy(dueDate = it) }
                 showDueDatePicker = false
             }
         )
@@ -115,16 +100,19 @@ fun CreateInvoiceDetailsScreen(
                     PrimaryButton(
                         text = "Continue to Items →",
                         onClick = {
-                            viewModel.updateOrganization(organizationName, organizationAddress)
-                            viewModel.updateOrganizationLogo(logoPath)
-                            viewModel.updateInvoiceDetails(invoiceNumber, invoiceDate, dueDate)
-                            viewModel.updateCurrency(selectedCurrency.code, selectedCurrency.symbol, uiState.decimalPlaces)
-                            viewModel.updateDateFormat(dateFormat)
-                            viewModel.updateCustomer(customerName, customerAddress)
-                            viewModel.setStep(2)
-                            onNext()
-                        },
-                        enabled = canProceed
+                            validation.submit(
+                                "businessName" to organizationNameError,
+                                "businessAddress" to organizationAddressError,
+                                "customerName" to customerNameError,
+                                "customerAddress" to customerAddressError,
+                                "number" to invoiceNumberError,
+                                "issueDate" to issueDateError,
+                                "dueDate" to paymentDateError
+                            ) {
+                                viewModel.setStep(2)
+                                onNext()
+                            }
+                        }
                     )
                 }
             }
@@ -135,6 +123,7 @@ fun CreateInvoiceDetailsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .imePadding()
                 .verticalScroll(rememberScrollState())
         ) {
             InvoiceStepIndicator(currentStep = 1, steps = listOf("Details", "Items", "Additional", "Review", "Template"))
@@ -148,16 +137,22 @@ fun CreateInvoiceDetailsScreen(
                 // ── From (Organization) ───────────────────────────────
                 FormCard(title = "FROM — YOUR BUSINESS") {
                     DaybookTextField(
-                        value = organizationName,
-                        onValueChange = { organizationName = it },
+                        value = uiState.organizationName,
+                        onValueChange = { viewModel.updateDraft { copy(organizationName = it) } },
                         label = "Business Name",
+                        modifier = validation.target("businessName"),
+                        required = true,
+                        error = validation.error(organizationNameError),
                         placeholder = "Enter business name",
                         singleLine = true
                     )
                     DaybookTextField(
-                        value = organizationAddress,
-                        onValueChange = { organizationAddress = it },
+                        value = uiState.organizationAddress,
+                        onValueChange = { viewModel.updateDraft { copy(organizationAddress = it) } },
                         label = "Address",
+                        modifier = validation.target("businessAddress"),
+                        required = true,
+                        error = validation.error(organizationAddressError),
                         placeholder = "Enter business address",
                         minLines = 2
                     )
@@ -167,12 +162,12 @@ fun CreateInvoiceDetailsScreen(
                     ) {
                         Icon(Icons.Default.Business, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (logoPath == null) "Choose Logo" else "Change Logo")
+                        Text(if (uiState.organizationLogoPath == null) "Choose Logo" else "Change Logo")
                     }
-                    if (logoPath != null) {
+                    if (uiState.organizationLogoPath != null) {
                         TextButton(
                             onClick = {
-                                logoPath = null
+                                viewModel.updateDraft { copy(organizationLogoPath = null) }
                                 platform.showToast("Logo removed")
                             },
                             modifier = Modifier.fillMaxWidth()
@@ -180,21 +175,27 @@ fun CreateInvoiceDetailsScreen(
                             Text("Remove Logo")
                         }
                     }
-                    logoPath?.let { LogoPreview(it) }
+                    uiState.organizationLogoPath?.let { LogoPreview(it) }
                 }
 
                 // ── Bill To (Customer) ────────────────────────────────
                 FormCard(title = "BILL TO") {
                     DaybookTextField(
-                        value = customerName,
-                        onValueChange = { customerName = it },
+                        value = uiState.customerName,
+                        onValueChange = { viewModel.updateDraft { copy(customerName = it) } },
                         label = "Customer Name",
+                        modifier = validation.target("customerName"),
+                        required = true,
+                        error = validation.error(customerNameError),
                         singleLine = true
                     )
                     DaybookTextField(
-                        value = customerAddress,
-                        onValueChange = { customerAddress = it },
+                        value = uiState.customerAddress,
+                        onValueChange = { viewModel.updateDraft { copy(customerAddress = it) } },
                         label = "Address",
+                        modifier = validation.target("customerAddress"),
+                        required = true,
+                        error = validation.error(customerAddressError),
                         minLines = 2
                     )
                 }
@@ -202,9 +203,12 @@ fun CreateInvoiceDetailsScreen(
                 // ── Invoice Details ───────────────────────────────────
                 FormCard(title = "INVOICE DETAILS") {
                     DaybookTextField(
-                        value = invoiceNumber,
-                        onValueChange = { invoiceNumber = it },
+                        value = uiState.invoiceNumber,
+                        onValueChange = { viewModel.updateDraft { copy(invoiceNumber = it) } },
                         label = "Invoice Number",
+                        modifier = validation.target("number"),
+                        required = true,
+                        error = validation.error(invoiceNumberError),
                         singleLine = true,
                         placeholder = "INV-001"
                     )
@@ -213,15 +217,17 @@ fun CreateInvoiceDetailsScreen(
                         value = selectedCurrency.displayName,
                         options = majorCurrencies.map { it.displayName },
                         onSelect = { selected ->
-                            currencyCode = majorCurrencies.first { it.displayName == selected }.code
+                            val currency = majorCurrencies.first { it.displayName == selected }
+                            viewModel.updateDraft { copy(currencyCode = currency.code, currencySymbol = currency.symbol) }
                         }
                     )
                     SimpleChoiceMenu(
                         label = "Date Format",
-                        value = dateFormat.label,
+                        value = uiState.dateFormat.label,
                         options = DateFormatOption.entries.map { it.label },
                         onSelect = { label ->
-                            dateFormat = DateFormatOption.entries.first { it.label == label }
+                            val format = DateFormatOption.entries.first { it.label == label }
+                            viewModel.updateDraft { copy(dateFormat = format) }
                         }
                     )
                     Row(
@@ -229,25 +235,21 @@ fun CreateInvoiceDetailsScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         DatePickerField(
-                            value = invoiceDate,
+                            value = uiState.invoiceDate,
                             label = "Invoice Date",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).then(validation.target("issueDate", focus = false)),
+                            error = validation.error(issueDateError),
                             onClick = { showInvoiceDatePicker = true }
                         )
                         DatePickerField(
-                            value = dueDate,
+                            value = uiState.dueDate,
                             label = "Due Date",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).then(validation.target("dueDate", focus = false)),
+                            error = validation.error(paymentDateError),
                             onClick = { showDueDatePicker = true }
                         )
                     }
-                    if (!datesValid) {
-                        Text(
-                            text = "Due date must be on or after the invoice date.",
-                            color = MaterialTheme.colorScheme.error,
-                            fontSize = 12.sp
-                        )
-                    }
+
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -277,18 +279,21 @@ private fun LogoPreview(uri: String) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun DatePickerField(
+internal fun DatePickerField(
     value: String,
     label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    error: String? = null,
+    onClick: () -> Unit
 ) {
     Box(modifier = modifier) {
         OutlinedTextField(
             value = value,
             onValueChange = {},
             readOnly = true,
-            label = { Text(label) },
+            label = { Text("$label *") },
+            isError = error != null,
+            supportingText = error?.let { message -> { Text(message) } },
             trailingIcon = {
                 Icon(imageVector = Icons.Default.CalendarMonth, contentDescription = "Choose $label")
             },
@@ -310,12 +315,12 @@ private fun DatePickerField(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun InvoiceDatePickerDialog(
+internal fun InvoiceDatePickerDialog(
     initialDate: String,
     onDismiss: () -> Unit,
     onDateSelected: (String) -> Unit
 ) {
-    val initialMillis = parseDate(initialDate)
+    val initialMillis = parseInputLocalDate(initialDate)?.atStartOfDayIn(TimeZone.UTC)?.toEpochMilliseconds()
     val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
 
     DatePickerDialog(
@@ -324,7 +329,8 @@ private fun InvoiceDatePickerDialog(
             TextButton(
                 onClick = {
                     datePickerState.selectedDateMillis?.let { millis ->
-                        onDateSelected(formatInputDate(millis))
+                        val date = Instant.fromEpochMilliseconds(millis).toLocalDateTime(TimeZone.UTC).date
+                        onDateSelected(formattedInputDate(date))
                     }
                 },
                 enabled = datePickerState.selectedDateMillis != null
@@ -341,10 +347,6 @@ private fun InvoiceDatePickerDialog(
         DatePicker(state = datePickerState)
     }
 }
-
-private fun parseDisplayDate(value: String): LocalDate? = runCatching {
-    Instant.fromEpochMilliseconds(parseDate(value)).toLocalDateTime(TimeZone.UTC).date
-}.getOrNull()
 
 @Composable
 fun FormCard(title: String, content: @Composable ColumnScope.() -> Unit) {
@@ -388,12 +390,18 @@ fun DaybookTextField(
     modifier: Modifier = Modifier,
     singleLine: Boolean = false,
     minLines: Int = 1,
-    placeholder: String? = null
+    placeholder: String? = null,
+    required: Boolean = false,
+    error: String? = null,
+    keyboardType: KeyboardType = KeyboardType.Text
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text(label) },
+        label = { Text(if (required) "$label *" else label) },
+        isError = error != null,
+        supportingText = error?.let { message -> { Text(message) } },
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         placeholder = if (placeholder != null) {{ Text(placeholder, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)) }} else null,
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),

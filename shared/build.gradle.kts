@@ -50,6 +50,7 @@ kotlin {
             implementation(libs.jetbrains.lifecycle.runtime.compose)
         }
         androidMain.dependencies {
+            implementation(libs.androidx.activity.compose)
             implementation(libs.ktor.client.android)
             implementation(libs.androidx.core.ktx)
             implementation(libs.androidx.room.ktx)

@@ -32,7 +32,6 @@ class AppContainer(
 
     fun homeViewModel() = HomeViewModel(
         invoiceRepository = invoiceRepository,
-        organizationRepository = organizationRepository,
         businessSettingsRepository = businessSettingsRepository
     )
 
